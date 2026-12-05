@@ -61,6 +61,17 @@ final class SyncDepartmentHourlyJob implements ShouldQueue
         'pack_ship' => 'hotshot_pack_ship',
     ];
 
+    /**
+     * Single attempt: the next pipeline run (every few minutes) re-syncs the
+     * department anyway; retries only add load to FPlatform.
+     */
+    public int $tries = 1;
+
+    /** Must stay below queue.connections.redis.retry_after (180s). */
+    public int $timeout = 150;
+
+    public bool $failOnTimeout = true;
+
     public function __construct(
         private readonly int $shiftId,
         private readonly int $shiftDetailId,
@@ -400,6 +411,12 @@ final class SyncDepartmentHourlyJob implements ShouldQueue
 
         if (!$hotshotKey) {
             return; // DTG departments — no hotshot
+        }
+
+        // Inventory fetch for this hotshot team failed and no last good value exists:
+        // keep the stored numbers instead of overwriting them with 0.
+        if (in_array($hotshotKey, $allInventory['unavailable_teams'] ?? [], true)) {
+            return;
         }
 
         $hotshotData = $allInventory['teams'][$hotshotKey] ?? null;
