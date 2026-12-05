@@ -79,6 +79,13 @@ class GetAllTeamsInventoryTask extends ParentTask
                     return $assembled;
                 }
 
+                // A team failed/timed out in the last batch: serve its last good value
+                // rather than firing 14 sequential FPlatform queries from an HTTP request.
+                $stale = $this->assembleFromCache($date, allowStale: true);
+                if ($stale && empty($stale['unavailable_teams'])) {
+                    return $stale;
+                }
+
                 // Fallback: sequential fetch (API endpoint, manual resync)
                 return $this->fetchAllTeamsSequential($date);
             },
@@ -111,12 +118,27 @@ class GetAllTeamsInventoryTask extends ParentTask
 
     /**
      * Build allInventory from individual per-team cache keys.
-     * Returns null if any required team is missing from cache.
+     *
+     * Strict mode (default): returns null if any team is missing from cache
+     * (its FetchTeamInventoryJob hasn't completed, failed or timed out).
+     *
+     * allowStale mode: never returns null. A missing team falls back to its
+     * last good value (FetchTeamInventoryJob::lastGoodCacheKey) and is listed in
+     * `stale_teams`; with no last good value it gets defaults (tong_viec=0) and is
+     * listed in `unavailable_teams`, so consumers can skip writes for it.
+     * Used by the sync pipeline so one slow FPlatform query no longer blocks the
+     * hourly `actual` sync of every department (incident 2026-12-05).
+     *
+     * The composite cache is only written when every team came from a fresh fetch.
+     *
+     * @return array{date: string, teams: array, stale_teams?: string[], unavailable_teams?: string[]}|null
      */
-    public function assembleFromCache(string $date): ?array
+    public function assembleFromCache(string $date, bool $allowStale = false): ?array
     {
         $teams = $this->resolveTeams();
         $results = [];
+        $staleTeams = [];
+        $unavailableTeams = [];
 
         // Use a sentinel to distinguish "job hasn't run yet" from "job ran but got null".
         // Cache::has() returns false for null values in Laravel, so we can't use it directly.
@@ -127,7 +149,21 @@ class GetAllTeamsInventoryTask extends ParentTask
             $cached   = Cache::get($cacheKey, $missing);
 
             if ($cached === $missing) {
-                return null; // FetchTeamInventoryJob for this team hasn't completed yet
+                if (!$allowStale) {
+                    return null; // FetchTeamInventoryJob for this team hasn't completed yet
+                }
+
+                $lastGood = Cache::get(FetchTeamInventoryJob::lastGoodCacheKey($team->value, $date));
+
+                if ($lastGood) {
+                    $staleTeams[] = $team->value;
+                    $results[$team->value] = $lastGood;
+                } else {
+                    $unavailableTeams[] = $team->value;
+                    $results[$team->value] = null;
+                }
+
+                continue;
             }
 
             // FetchTeamInventoryJob stores false when FPlatform returned no data (null can't be cached in Redis).
@@ -137,12 +173,25 @@ class GetAllTeamsInventoryTask extends ParentTask
 
         $allInventory = $this->formatResponse($date, $results);
 
-        // Cache composite for subsequent reads (API, SyncOrderInventoryTask)
-        Cache::put(
-            "fplatform:all-inventory:{$date}",
-            $allInventory,
-            $this->cacheTtl($date),
-        );
+        if ($staleTeams === [] && $unavailableTeams === []) {
+            // Cache composite for subsequent reads (API, SyncOrderInventoryTask)
+            Cache::put(
+                "fplatform:all-inventory:{$date}",
+                $allInventory,
+                $this->cacheTtl($date),
+            );
+
+            return $allInventory;
+        }
+
+        Log::warning('[GetAllTeamsInventory] Assembled with stale/unavailable teams.', [
+            'date'        => $date,
+            'stale'       => $staleTeams,
+            'unavailable' => $unavailableTeams,
+        ]);
+
+        $allInventory['stale_teams'] = $staleTeams;
+        $allInventory['unavailable_teams'] = $unavailableTeams;
 
         return $allInventory;
     }

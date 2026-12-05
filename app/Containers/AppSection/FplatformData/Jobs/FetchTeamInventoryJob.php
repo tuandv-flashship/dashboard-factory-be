@@ -35,6 +35,23 @@ final class FetchTeamInventoryJob implements ShouldQueue
     /** Cache TTL for today's date (seconds) */
     private const CACHE_TTL_TODAY = 300;
 
+    /**
+     * TTL of the "last good" copy (seconds). Used by assembleFromCache(allowStale: true)
+     * when a later fetch for the same team fails or times out.
+     */
+    private const LAST_GOOD_TTL = 43200; // 12h
+
+    /**
+     * Single attempt: the sync pipeline re-runs every few minutes, so retrying a slow
+     * FPlatform query only stacks more load (incident 2026-12-05: 200 queued fetches).
+     */
+    public int $tries = 1;
+
+    /** Must stay below queue.connections.redis.retry_after (180s). */
+    public int $timeout = 150;
+
+    public bool $failOnTimeout = true;
+
     public function __construct(
         private readonly string $teamValue,
         private readonly string $date,
@@ -57,7 +74,14 @@ final class FetchTeamInventoryJob implements ShouldQueue
                 'date'  => $this->date,
                 'error' => $e->getMessage(),
             ]);
-            $result = null;
+
+            // Leave the per-team key unwritten: the pipeline then falls back to the
+            // last good value instead of treating a failed query as "0 inventory".
+            return;
+        }
+
+        if ($result !== null) {
+            Cache::put(self::lastGoodCacheKey($this->teamValue, $this->date), $result, self::LAST_GOOD_TTL);
         }
 
         // Laravel's Redis driver silently drops Cache::put(key, null) — the key is never written.
@@ -76,6 +100,14 @@ final class FetchTeamInventoryJob implements ShouldQueue
     public static function cacheKey(string $team, string $date): string
     {
         return "fplatform:team-inventory:{$team}:{$date}";
+    }
+
+    /**
+     * Longer-lived copy of the last successful (non-empty) fetch for a team.
+     */
+    public static function lastGoodCacheKey(string $team, string $date): string
+    {
+        return "fplatform:team-inventory-last-good:{$team}:{$date}";
     }
 
     private function cacheTtl(): int

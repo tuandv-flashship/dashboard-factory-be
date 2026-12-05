@@ -8,11 +8,13 @@ use App\Containers\AppSection\FplatformData\Tasks\GetAllTeamsInventoryTask;
 use App\Containers\AppSection\Order\Tasks\SyncOrderInventoryTask;
 use App\Containers\AppSection\Production\Jobs\AggregateParentHourlyJob;
 use App\Containers\AppSection\Production\Jobs\SyncDepartmentHourlyJob;
+use App\Containers\AppSection\Production\Support\ProductionCacheKeys;
 use App\Containers\AppSection\Shift\Models\Shift;
 use App\Containers\AppSection\Shift\Models\ShiftDetail;
 use App\Ship\Parents\Tasks\Task as ParentTask;
 use Illuminate\Bus\Batch;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -22,10 +24,17 @@ use Illuminate\Support\Facades\Log;
  *          → each job queries 1 FPlatform team and caches individually.
  *          → 10+ workers execute in parallel → ~2-3s vs ~15s sequential.
  *
- * Stage 2 (then callback after Stage 1 completes):
- *          → Assemble allInventory from per-team caches
+ * Stage 2 (finally callback once every Stage 1 job ran, success or not):
+ *          → Assemble allInventory from per-team caches (failed teams → last good value)
  *          → Dispatch SyncDepartmentHourlyJob × N via Bus::batch()
- *          → Run SyncOrderInventoryTask synchronously
+ *          → Run SyncOrderInventoryTask synchronously (only with complete inventory)
+ *
+ * Stage 3 (finally callback of Stage 2): AggregateParentHourlyJob per parent dept.
+ *
+ * Backlog guards (incident 2026-12-05):
+ *   - Only one Stage 1 per date in flight (cache flag); scheduled runs skip while
+ *     it runs, manual/targeted resyncs go straight to Stage 2 with known inventory.
+ *   - Targeted resync (shiftDetailId) reuses per-team inventory cached < 5 min.
  *
  * Called by SyncHourlyRecordsJob (cron) and ResyncHourlyRecordsController/Command.
  */
@@ -42,6 +51,13 @@ final class SyncHourlyRecordsTask extends ParentTask
         'pick_dtf2' => Team::PickDtf2,
         'dtg_print' => Team::DtgPrint,
     ];
+
+    /**
+     * Safety TTL of the Stage 1 in-flight flag (seconds). Normally cleared by the
+     * batch finally() callback; the TTL only matters if that never fires
+     * (e.g. the queue was cleared while the batch was pending).
+     */
+    private const STAGE1_INFLIGHT_TTL = 600;
 
     public function __construct(
         private readonly GetAllTeamsInventoryTask $allTeamsInventoryTask,
@@ -90,80 +106,157 @@ final class SyncHourlyRecordsTask extends ParentTask
             return ['synced' => 0, 'shift' => $shift, 'message' => 'No departments to sync.'];
         }
 
-        // ── Stage 1: Parallel inventory fetch ────────────
-        $shiftId = $shift->id;
+        $shiftId  = $shift->id;
         $shiftNum = $shift->shift_number;
+        $target   = $shiftDetailId ? "shift_detail #{$shiftDetailId}" : "{$deptCount} depts";
 
-        $this->allTeamsInventoryTask
-            ->dispatchParallelFetch($shiftDate)
-            ->name("pipeline:{$shiftDate}:shift-{$shiftNum}:stage-1-fetch")
-            ->then(function (Batch $batch) use ($shiftDate, $shiftId, $shiftNum, $deptJobData) {
-                // ── Stage 2: Assemble + dispatch dept sync ────
-                Log::info("[SyncHourlyRecords] Stage 1 done — assembling inventory.", [
-                    'date'   => $shiftDate,
-                    'fetched' => $batch->totalJobs,
-                    'failed'  => $batch->failedJobs,
-                ]);
+        // ── Targeted resync: reuse inventory fetched < 5 min ago ──
+        // An admin edit only needs that department's actuals re-synced; firing
+        // 14 more FPlatform inventory queries per edit is what piled up the
+        // `sync` queue on 2026-12-05.
+        if ($shiftDetailId !== null) {
+            $cachedInventory = $this->allTeamsInventoryTask->assembleFromCache($shiftDate);
 
-                $allInventory = app(GetAllTeamsInventoryTask::class)->assembleFromCache($shiftDate);
+            if ($cachedInventory) {
+                self::dispatchDeptSync($cachedInventory, $deptJobData, $shiftDate, $shiftNum, $shiftId, syncOrders: false);
 
-                if (!$allInventory) {
-                    Log::error('[SyncHourlyRecords] Stage 2 aborted — could not assemble inventory.', [
-                        'date' => $shiftDate,
+                $msg = "Dept sync dispatched with cached inventory: {$target} for {$shiftDate} shift {$shiftNum}.";
+                Log::info("[SyncHourlyRecords] {$msg}");
+
+                return ['synced' => $deptCount, 'shift' => $shift, 'message' => $msg];
+            }
+        }
+
+        // ── At most one Stage 1 (inventory fetch) per date at a time ──
+        $inflightKey = self::stage1InflightKey($shiftDate);
+
+        if (!Cache::add($inflightKey, now()->timestamp, self::STAGE1_INFLIGHT_TTL)) {
+            if ($shiftDetailId === null && !$forceAll) {
+                // Scheduled run: the pipeline already in flight syncs every department.
+                $msg = "Skipped: inventory fetch for {$shiftDate} still in progress.";
+                Log::info("[SyncHourlyRecords] {$msg}");
+
+                return ['synced' => 0, 'shift' => $shift, 'message' => $msg];
+            }
+
+            // Manual / targeted resync: don't stack another fetch, sync actuals now
+            // with the last known inventory.
+            $inventory = $this->allTeamsInventoryTask->assembleFromCache($shiftDate, allowStale: true);
+            self::dispatchDeptSync($inventory, $deptJobData, $shiftDate, $shiftNum, $shiftId, syncOrders: false);
+
+            $msg = "Dept sync dispatched with last known inventory (fetch in progress): {$target} for {$shiftDate} shift {$shiftNum}.";
+            Log::info("[SyncHourlyRecords] {$msg}");
+
+            return ['synced' => $deptCount, 'shift' => $shift, 'message' => $msg];
+        }
+
+        // ── Stage 1: Parallel inventory fetch ────────────
+        // finally() (not then()): then() only fires when EVERY fetch succeeded, so a
+        // single FPlatform timeout used to skip Stage 2 and leave `actual` empty.
+        try {
+            $this->allTeamsInventoryTask
+                ->dispatchParallelFetch($shiftDate)
+                ->name("pipeline:{$shiftDate}:shift-{$shiftNum}:stage-1-fetch")
+                ->finally(function (Batch $batch) use ($shiftDate, $shiftId, $shiftNum, $deptJobData) {
+                    Cache::forget(self::stage1InflightKey($shiftDate));
+
+                    Log::info('[SyncHourlyRecords] Stage 1 done — assembling inventory.', [
+                        'date'    => $shiftDate,
+                        'fetched' => $batch->totalJobs,
+                        'failed'  => $batch->failedJobs,
                     ]);
 
-                    return;
-                }
+                    // Failed/timed-out teams fall back to their last good value.
+                    $allInventory = app(GetAllTeamsInventoryTask::class)->assembleFromCache($shiftDate, allowStale: true);
 
-                // Dispatch dept sync jobs in parallel
-                $deptJobs = array_map(
-                    fn (array $d) => new SyncDepartmentHourlyJob($d['shift_id'], $d['detail_id'], $allInventory),
-                    $deptJobData,
-                );
+                    self::dispatchDeptSync($allInventory, $deptJobData, $shiftDate, $shiftNum, $shiftId, syncOrders: true);
+                })
+                ->dispatch();
+        } catch (\Throwable $e) {
+            Cache::forget($inflightKey);
 
-                Bus::batch($deptJobs)
-                    ->name("pipeline:{$shiftDate}:shift-{$shiftNum}:stage-2-sync")
-                    ->onQueue('sync')
-                    ->allowFailures()
-                    ->then(function (Batch $b) use ($shiftDate, $shiftNum, $shiftId) {
-                        Log::info("[SyncHourlyRecords] Stage 2 dept sync done for {$shiftDate} shift {$shiftNum}.", [
-                            'total'  => $b->totalJobs,
-                            'failed' => $b->failedJobs,
-                        ]);
+            throw $e;
+        }
 
-                        // ── Stage 3: Aggregate parent departments ──
-                        self::dispatchParentAggregation($shiftId);
-                    })
-                    ->dispatch();
-
-                // Order sync (uses cached allInventory — fast)
-                try {
-                    app(SyncOrderInventoryTask::class)->run($shiftDate);
-
-                    // Invalidate order-summary API cache so next request gets fresh data
-                    \Illuminate\Support\Facades\Cache::forget(
-                        \App\Containers\AppSection\Production\Support\ProductionCacheKeys::orderSummary($shiftDate, $shiftNum)
-                    );
-                } catch (\Throwable $e) {
-                    Log::warning('[SyncHourlyRecords] Order inventory sync failed', [
-                        'date'  => $shiftDate,
-                        'error' => $e->getMessage(),
-                    ]);
-                }
-            })
-            ->catch(function (Batch $batch, \Throwable $e) use ($shiftDate) {
-                Log::error('[SyncHourlyRecords] Stage 1 had failures.', [
-                    'date'  => $shiftDate,
-                    'error' => $e->getMessage(),
-                ]);
-            })
-            ->dispatch();
-
-        $target = $shiftDetailId ? "shift_detail #{$shiftDetailId}" : "{$deptCount} depts";
         $msg = "Pipeline dispatched: {$target} for {$shiftDate} shift {$shiftNum}.";
         Log::info("[SyncHourlyRecords] {$msg}");
 
         return ['synced' => $deptCount, 'shift' => $shift, 'message' => $msg];
+    }
+
+    /**
+     * Cache key flagging a Stage 1 inventory fetch in flight for a date.
+     */
+    public static function stage1InflightKey(string $date): string
+    {
+        return "factory:sync-pipeline:stage1-inflight:{$date}";
+    }
+
+    /**
+     * Stage 2: dispatch SyncDepartmentHourlyJob × N, then Stage 3 (parent aggregation).
+     *
+     * @param array $allInventory  Output of GetAllTeamsInventoryTask::assembleFromCache().
+     * @param bool  $syncOrders    Also run SyncOrderInventoryTask — only from the
+     *                             Stage 1 callback (queue worker), never from an HTTP
+     *                             request, and only when inventory is complete.
+     */
+    public static function dispatchDeptSync(
+        array $allInventory,
+        array $deptJobData,
+        string $shiftDate,
+        int $shiftNum,
+        int $shiftId,
+        bool $syncOrders,
+    ): void {
+        $deptJobs = array_map(
+            fn (array $d) => new SyncDepartmentHourlyJob($d['shift_id'], $d['detail_id'], $allInventory),
+            $deptJobData,
+        );
+
+        // finally(): aggregate parents even if one child job failed.
+        Bus::batch($deptJobs)
+            ->name("pipeline:{$shiftDate}:shift-{$shiftNum}:stage-2-sync")
+            ->onQueue('sync')
+            ->allowFailures()
+            ->finally(function (Batch $b) use ($shiftDate, $shiftNum, $shiftId) {
+                Log::info("[SyncHourlyRecords] Stage 2 dept sync done for {$shiftDate} shift {$shiftNum}.", [
+                    'total'  => $b->totalJobs,
+                    'failed' => $b->failedJobs,
+                ]);
+
+                // ── Stage 3: Aggregate parent departments ──
+                self::dispatchParentAggregation($shiftId);
+            })
+            ->dispatch();
+
+        if (!$syncOrders) {
+            return;
+        }
+
+        if (!empty($allInventory['stale_teams']) || !empty($allInventory['unavailable_teams'])) {
+            // SyncOrderInventoryTask re-reads inventory and would fall back to a
+            // sequential 14-query fetch — skip; the next pipeline run will catch up.
+            Log::warning('[SyncHourlyRecords] Order inventory sync skipped — inventory incomplete.', [
+                'date'        => $shiftDate,
+                'stale'       => $allInventory['stale_teams'] ?? [],
+                'unavailable' => $allInventory['unavailable_teams'] ?? [],
+            ]);
+
+            return;
+        }
+
+        // Order sync (uses cached allInventory — fast)
+        try {
+            app(SyncOrderInventoryTask::class)->run($shiftDate);
+
+            // Invalidate order-summary API cache so next request gets fresh data
+            Cache::forget(ProductionCacheKeys::orderSummary($shiftDate, $shiftNum));
+        } catch (\Throwable $e) {
+            Log::warning('[SyncHourlyRecords] Order inventory sync failed', [
+                'date'  => $shiftDate,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
