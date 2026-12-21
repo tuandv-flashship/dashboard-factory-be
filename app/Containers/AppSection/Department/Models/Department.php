@@ -104,6 +104,7 @@ final class Department extends ParentModel
             'kpi_per_hour' => $m->kpi_per_hour,
             'status'       => $m->status?->value,
             'is_active'    => $m->is_active,
+            'sort_order'   => $m->sort_order,
         ])->values()->all();
     }
 }
