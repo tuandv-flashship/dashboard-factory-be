@@ -164,14 +164,22 @@ final class DepartmentSummary
      * Compute overall efficiency per machine/person across all hour slots.
      *
      * Groups productivity_json items by identifier (machine, username, or printed_by),
-     * sums their values and kpi_per_hour for each slot, then computes:
-     *   efficiency = Σ value / Σ kpi_per_hour × 100
+     * sums their values and per-slot KPI, then computes:
+     *   efficiency = Σ value / Σ kpi × 100
+     *
+     * Per-slot KPI:
+     *   - per_person / per_machine_dtf: flat kpi_per_hour (department/shift snapshot).
+     *   - per_machine_dtg: the machine's own KPI × kpi_hours of the slot (same target the
+     *     FE performance grid shows per cell). Ticked machines use the shift snapshot KPI;
+     *     machines of the department that are NOT ticked in the shift use their catalog KPI
+     *     and are flagged in_shift = false (excluded from department totals — owner
+     *     decision 2026-12-21). Machines outside the catalog keep KPI 0.
      *
      * @param Collection       $records     HourlyRecord collection
      * @param Department       $dept        The department model
      * @param float            $kpiPerHour  Department/shift-level KPI per hour (flat for non-DTG)
      * @param ShiftDetail|null $shiftDetail For DTG: contains machines with per-machine KPI
-     * @return array<int, array{name: string, total_value: int, total_kpi: float, efficiency: float}>
+     * @return array<int, array{name: string, total_value: int, total_kpi: float, efficiency: float, in_shift: bool}>
      */
     public static function computeProductivityEfficiency(
         Collection $records,
@@ -179,21 +187,10 @@ final class DepartmentSummary
         float $kpiPerHour,
         ?ShiftDetail $shiftDetail,
     ): array {
-        $isPerMachineDtg = $dept->productivity_type?->isPerMachineDtg() ?? false;
+        $machineKpi = $shiftDetail ? DtgMachineKpi::for($dept, $shiftDetail) : null;
+        $machineKpiMap = $machineKpi?->kpiMap();
 
-        // Build machine KPI map for DTG: [strtolower(code) => kpi_per_hour]
-        $machineKpiMap = null;
-        if ($isPerMachineDtg && $shiftDetail) {
-            $sdMachines = $shiftDetail->relationLoaded('machines')
-                ? $shiftDetail->machines
-                : $shiftDetail->machines()->with('machine')->get();
-
-            $machineKpiMap = $sdMachines->mapWithKeys(fn ($sdm) => [
-                strtolower($sdm->machine?->code ?? '') => $sdm->kpi_per_hour,
-            ])->all();
-        }
-
-        // Aggregate: [identifier => ['total_value' => int, 'total_kpi' => float]]
+        // Aggregate: [identifier => ['total_value' => int, 'total_kpi' => float, 'in_shift' => bool]]
         $aggregated = [];
 
         foreach ($records as $record) {
@@ -213,13 +210,15 @@ final class DepartmentSummary
 
                 // Determine effective KPI for this item
                 $effectiveKpi = $kpiPerHour;
-                if ($machineKpiMap !== null) {
-                    $machineKey = strtolower($item['printed_by'] ?? $item['machine'] ?? '');
-                    $effectiveKpi = $machineKpiMap[$machineKey] ?? 0;
+                $inShift = true;
+                if ($machineKpi !== null) {
+                    $machineKey = DtgMachineKpi::itemCode($item);
+                    $effectiveKpi = ($machineKpiMap[$machineKey] ?? 0) * ($record->kpi_hours ?? 1);
+                    $inShift = !$machineKpi->isUnticked($machineKey);
                 }
 
                 if (!isset($aggregated[$name])) {
-                    $aggregated[$name] = ['total_value' => 0, 'total_kpi' => 0.0];
+                    $aggregated[$name] = ['total_value' => 0, 'total_kpi' => 0.0, 'in_shift' => $inShift];
                 }
 
                 $aggregated[$name]['total_value'] += $value;
@@ -239,6 +238,7 @@ final class DepartmentSummary
                 'efficiency'  => $data['total_kpi'] > 0
                     ? round(($data['total_value'] / $data['total_kpi']) * 100, 1)
                     : 0,
+                'in_shift'    => $data['in_shift'],
             ];
         }
 

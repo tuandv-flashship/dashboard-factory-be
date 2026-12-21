@@ -11,6 +11,7 @@ use App\Containers\AppSection\FplatformData\Enums\Team;
 use App\Containers\AppSection\FplatformData\Services\CutHourlyImageAllocator;
 use App\Containers\AppSection\Production\Enums\HourlyRecordStatus;
 use App\Containers\AppSection\Production\Models\HourlyRecord;
+use App\Containers\AppSection\Production\Support\DtgMachineKpi;
 use App\Containers\AppSection\Production\Support\ProductionCacheKeys;
 use App\Containers\AppSection\Production\Support\TargetEstimator;
 use App\Containers\AppSection\Shift\Models\Shift;
@@ -178,19 +179,12 @@ final class SyncDepartmentHourlyJob implements ShouldQueue
         // Target multiplier: DTF → machine_count, per_person → headcount
         $defaultTargetMultiplier = $isPerMachineDtf ? ($detail->machine_count ?? 0) : $defaultHeadcount;
 
-        // Build per-machine KPI map for DTG: [strtolower(code) => kpi_per_hour]
-        $machineKpiMap = null;
-        if ($isPerMachineDtg) {
-            $machineKpiMap = $detail->machines()
-                ->with('machine')
-                ->get()
-                ->mapWithKeys(fn ($sdm) => [
-                    strtolower($sdm->machine?->code ?? '') => $sdm->kpi_per_hour,
-                ])
-                ->all();
-        }
-        // DTG "staff" = number of machines attached to this shift detail
-        $machineStaff = $isPerMachineDtg ? count($machineKpiMap) : null;
+        // DTG per-machine KPI: ticked machines (shift snapshot) + department catalog
+        // for machines that print without being ticked in the shift.
+        $machineKpi = DtgMachineKpi::for($dept, $detail);
+        $machineKpiMap = $machineKpi?->kpiMap();
+        // DTG "staff" = number of machines attached (ticked) to this shift detail
+        $machineStaff = $machineKpi ? count($machineKpi->tickedMap()) : null;
 
         // ── Batch-fetch FPlatform data (3 API calls) ──
         $shiftStart = $deptStart->format('Y-m-d H:i:s');
@@ -300,6 +294,11 @@ final class SyncDepartmentHourlyJob implements ShouldQueue
 
             // ── Active / Passed / Completed slots: sync FPlatform data ──
             $actual = (int) ($productivityMap[$hourKey] ?? 0);
+            // DTG: department actual only counts machines ticked in the shift
+            // (owner decision 2026-12-21) — drop output of unticked catalog machines.
+            if ($machineKpi) {
+                $actual = max(0, $actual - $machineKpi->untickedValue($productivityDetailMap[$hourKey] ?? null));
+            }
             $staff  = $isPerMachineDtg
                 ? $machineStaff
                 : (int) ($staffCountMap[$hourKey] ?? 0);
