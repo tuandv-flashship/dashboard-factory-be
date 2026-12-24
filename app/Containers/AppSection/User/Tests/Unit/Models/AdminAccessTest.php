@@ -2,6 +2,7 @@
 
 namespace App\Containers\AppSection\User\Tests\Unit\Models;
 
+use App\Containers\AppSection\Authorization\Models\Role;
 use App\Containers\AppSection\User\Models\User;
 use App\Containers\AppSection\User\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -33,5 +34,18 @@ final class AdminAccessTest extends UnitTestCase
         $this->assertTrue($owner->fresh()->roles->pluck('guard_name')->contains('web'));
         $this->assertFalse($pending->fresh()->isSuperAdmin());
         $this->assertFalse($other->fresh()->isSuperAdmin());
+    }
+
+    #[TestWith([['web']])]
+    #[TestWith([['web', 'api']])]
+    public function testExistingOwnersKeepAdminAccessWhenTheRoleIsMissing(array $guards): void
+    {
+        Role::query()->where('name', 'admin')->whereIn('guard_name', $guards)->delete();
+        $owner = User::factory()->createOne(['email' => 'dvt.hust@gmail.com']);
+
+        (require self::MIGRATION)->up();
+
+        $this->assertTrue($owner->fresh()->isSuperAdmin());
+        $this->assertEqualsCanonicalizing(['web', 'api'], $owner->fresh()->roles->pluck('guard_name')->all());
     }
 }

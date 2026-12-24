@@ -10,6 +10,22 @@ final class PermissionRegistry
         return self::normalizeList(config('permissions', []));
     }
 
+    /** Is this permission, or one of its parents, limited per department? */
+    public static function isDepartmentScopeable(string $flag): bool
+    {
+        $permissions = array_column(self::all(), null, 'flag');
+
+        for ($seen = []; isset($permissions[$flag]) && !isset($seen[$flag]); $flag = $permissions[$flag]['parent_flag'] ?? '') {
+            if ($permissions[$flag]['is_department_scopeable'] ?? false) {
+                return true;
+            }
+
+            $seen[$flag] = true;
+        }
+
+        return false;
+    }
+
     public static function groupedByContainer(): array
     {
         $groups = [];

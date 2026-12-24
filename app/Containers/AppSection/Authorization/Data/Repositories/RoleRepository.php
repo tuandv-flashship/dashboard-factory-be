@@ -38,7 +38,7 @@ final class RoleRepository extends ParentRepository
                 continue;
             }
 
-            $role = $this->getModel()::findByName(RoleEnum::SUPER_ADMIN->value, $guard);
+            $role = $this->getModel()::findOrCreate(RoleEnum::SUPER_ADMIN->value, $guard);
             $user->assignRole($role);
         }
 

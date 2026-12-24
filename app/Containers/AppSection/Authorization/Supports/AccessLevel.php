@@ -7,6 +7,8 @@ use App\Containers\AppSection\Authorization\Models\Permission;
 use App\Containers\AppSection\Authorization\Models\Role;
 use App\Containers\AppSection\User\Models\User;
 use App\Ship\Supports\DepartmentScope;
+use App\Ship\Supports\PermissionRegistry;
+use Illuminate\Support\Collection;
 
 /**
  * Who may hand out which access. Admins may do anything; everyone else may only
@@ -20,30 +22,19 @@ final class AccessLevel
     public static function canManage(User $actor, User $target): bool
     {
         return $actor->isSuperAdmin()
-            || (!$target->isSuperAdmin() && self::isBelow(self::ofUser($target), self::ofUser($actor)));
+            || (!$target->isSuperAdmin() && self::isBelow(self::ofUser($target), $actor));
     }
 
-    /**
-     * May $actor give these roles to $target, or take them away?
-     *
-     * @param int[] $roleIds only the roles that change
-     */
-    public static function canChangeRoles(User $actor, User $target, array $roleIds): bool
+    /** @param int[] $roleIds */
+    public static function canAssignRoles(User $actor, User $target, array $roleIds): bool
     {
-        if ($roleIds === [] || $actor->isSuperAdmin()) {
-            return true;
-        }
+        return self::canSyncRoles($actor, $target, [...$target->roles->modelKeys(), ...$roleIds]);
+    }
 
-        if ($actor->is($target) || !self::canManage($actor, $target)) {
-            return false;
-        }
-
-        $own = self::ofUser($actor);
-
-        return Role::query()->with('permissions')->findMany($roleIds)->every(
-            static fn (Role $role): bool => $role->name !== RoleEnum::SUPER_ADMIN->value
-                && self::isBelow(self::ofRole($role), $own),
-        );
+    /** @param int[] $roleIds */
+    public static function canRemoveRoles(User $actor, User $target, array $roleIds): bool
+    {
+        return self::canSyncRoles($actor, $target, array_diff($target->roles->modelKeys(), $roleIds));
     }
 
     /**
@@ -54,54 +45,99 @@ final class AccessLevel
     public static function canSyncRoles(User $actor, User $target, array $roleIds): bool
     {
         $current = $target->roles->modelKeys();
+        $unchanged = array_diff($roleIds, $current) === [] && array_diff($current, $roleIds) === [];
 
-        return self::canChangeRoles($actor, $target, [
-            ...array_diff($roleIds, $current),
-            ...array_diff($current, $roleIds),
-        ]);
+        if ($unchanged || $actor->isSuperAdmin()) {
+            return true;
+        }
+
+        if ($actor->is($target) || !self::canManage($actor, $target)) {
+            return false;
+        }
+
+        $roles = Role::query()->with('permissions')->findMany($roleIds);
+
+        // Compare what the account ends up with: roles that are low one by one can add up.
+        return !$roles->contains('name', RoleEnum::SUPER_ADMIN->value)
+            && self::isBelow(self::combine($roles, $target->permissions), $actor);
     }
 
     /**
-     * May $actor give these direct permissions to $target, or take them away?
+     * May $actor give these direct permissions to $target?
      *
      * @param int[] $permissionIds
      */
-    public static function canChangePermissions(User $actor, User $target, array $permissionIds): bool
+    public static function canGivePermissions(User $actor, User $target, array $permissionIds): bool
     {
         if ($actor->isSuperAdmin()) {
             return true;
         }
 
-        $own = self::ofUser($actor);
+        $direct = $target->permissions->concat(Permission::query()->findMany($permissionIds));
 
-        return !$actor->is($target)
-            && self::canManage($actor, $target)
-            && Permission::query()->findMany($permissionIds)->every(
-                static fn (Permission $permission): bool => array_key_exists($permission->name, $own),
-            );
+        return self::canRevokePermissions($actor, $target)
+            && self::isBelow(self::combine($target->roles, $direct), $actor);
+    }
+
+    /** May $actor take direct permissions away from $target? */
+    public static function canRevokePermissions(User $actor, User $target): bool
+    {
+        return $actor->isSuperAdmin() || (!$actor->is($target) && self::canManage($actor, $target));
     }
 
     /** @return array<string, int[]|null> */
     private static function ofUser(User $user): array
     {
-        return $user->getAllPermissions()->pluck('name')->unique()
-            ->mapWithKeys(static fn (string $name): array => [$name => DepartmentScope::resolve($user, $name)])
-            ->all();
+        return self::combine($user->loadMissing('roles.permissions')->roles, $user->permissions);
     }
 
-    /** @return array<string, int[]|null> */
-    private static function ofRole(Role $role): array
+    /**
+     * Direct permissions carry no departments, so they count as unlimited.
+     *
+     * @param Collection<int, Role> $roles
+     * @param Collection<int, Permission> $direct
+     *
+     * @return array<string, int[]|null>
+     */
+    private static function combine(Collection $roles, Collection $direct): array
     {
-        return $role->permissions
-            ->mapWithKeys(static fn (Permission $permission): array => [
-                $permission->name => DepartmentScope::decode($permission->pivot->department_ids),
-            ])
-            ->all();
+        $access = array_fill_keys($direct->pluck('name')->all(), null);
+
+        foreach ($roles as $role) {
+            foreach ($role->permissions as $permission) {
+                $departments = DepartmentScope::decode($permission->pivot->department_ids);
+                $known = array_key_exists($permission->name, $access) ? $access[$permission->name] : [];
+                $access[$permission->name] = $departments === null || $known === null
+                    ? null
+                    : array_values(array_unique([...$known, ...$departments]));
+            }
+        }
+
+        return $access;
     }
 
-    private static function isBelow(array $access, array $limit): bool
+    /**
+     * What $user can hand out. A direct permission on department data opens no department
+     * (see DepartmentScope), so only roles count for those.
+     *
+     * @return array<string, int[]|null>
+     */
+    private static function grantableBy(User $user): array
     {
-        return self::covers($limit, $access) && !self::covers($access, $limit);
+        return self::combine(
+            $user->roles,
+            $user->permissions->reject(
+                static fn (Permission $permission): bool => PermissionRegistry::isDepartmentScopeable($permission->name),
+            ),
+        );
+    }
+
+    /** @param array<string, int[]|null> $access */
+    private static function isBelow(array $access, User $actor): bool
+    {
+        $own = self::ofUser($actor);
+
+        return self::covers(self::grantableBy($actor), $access) && !self::covers($access, $own);
     }
 
     /** Does $outer include everything in $inner? */

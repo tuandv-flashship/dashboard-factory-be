@@ -10,6 +10,7 @@ use App\Containers\AppSection\User\Tests\Functional\ApiTestCase;
 use Illuminate\Support\Facades\Hash;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Spatie\Permission\PermissionRegistrar;
 
 #[CoversNothing]
 final class RoleAssignmentTest extends ApiTestCase
@@ -160,6 +161,104 @@ final class RoleAssignmentTest extends ApiTestCase
         $this->assertFalse($target->fresh()->can('roles.edit'));
     }
 
+    public function testDirectPermissionsCountWhenComparingAccounts(): void
+    {
+        $editor = $this->actAsHolderOf('editor', ['users.edit' => null]);
+        $peer = User::factory()->createOne(['password' => 'Av@dakedavra1']);
+        $peer->givePermissionTo('users.edit');
+
+        foreach ([[$editor, $peer], [$peer, $editor]] as [$actor, $target]) {
+            $this->actingAs($actor->fresh(), 'api');
+            $this->patchJson("/v1/users/{$target->getHashedKey()}", ['status' => 'inactive'])->assertForbidden();
+            $this->patchJson("/v1/users/{$target->getHashedKey()}/password", [
+                'current_password' => 'Av@dakedavra1',
+                'new_password' => 'updated#Password111',
+                'new_password_confirmation' => 'updated#Password111',
+            ])->assertForbidden();
+            $this->deleteJson("/v1/users/{$target->getHashedKey()}/permissions", [
+                'permission_ids' => [Permission::findByName('users.edit', 'api')->getHashedKey()],
+            ])->assertForbidden();
+        }
+    }
+
+    public function testDepartmentScopedPermissionCannotBeHandedOutWithoutTheScope(): void
+    {
+        $target = User::factory()->createOne();
+
+        $this->postJson("/v1/users/{$target->getHashedKey()}/permissions", [
+            'permission_ids' => [Permission::findByName('dashboard.view', 'api')->getHashedKey()],
+        ])->assertForbidden();
+
+        $this->assertFalse($target->fresh()->can('dashboard.view'));
+    }
+
+    public function testDirectPermissionsCannotAddUpToTheManagersOwnLevel(): void
+    {
+        $this->actAsHolderOf('small-manager', ['users.edit' => null, 'users.create' => null]);
+        $target = User::factory()->createOne();
+        $edit = Permission::findByName('users.edit', 'api')->getHashedKey();
+        $create = Permission::findByName('users.create', 'api')->getHashedKey();
+        $uri = "/v1/users/{$target->getHashedKey()}/permissions";
+
+        $this->postJson($uri, ['permission_ids' => [$edit, $create]])->assertForbidden();
+        $this->postJson($uri, ['permission_ids' => [$edit]])->assertOk();
+        $this->postJson($uri, ['permission_ids' => [$create]])->assertForbidden();
+
+        // What was handed out can be taken back.
+        $this->deleteJson($uri, ['permission_ids' => [$edit]])->assertOk();
+        $this->assertFalse($target->fresh()->can('users.edit'));
+    }
+
+    public function testDirectDataPermissionDoesNotAllowGrantingDepartments(): void
+    {
+        // A direct dashboard.view opens no department, so its holder has none to hand out.
+        $this->actAsHolderOf('small-manager', ['users.edit' => null, 'users.create' => null])->givePermissionTo('dashboard.view');
+        $target = User::factory()->createOne();
+        $viewer = $this->role('viewer', ['dashboard.view' => null]);
+
+        $this->patchJson("/v1/users/{$target->getHashedKey()}/roles", ['role_ids' => [$viewer->getHashedKey()]])
+            ->assertForbidden();
+    }
+
+    #[DataProvider('grantingEndpoints')]
+    public function testLowerRolesCannotAddUpToTheManagersOwnLevel(string $method, string $uri): void
+    {
+        $accounts = $this->role('accounts', ['users.edit' => null, 'users.create' => null])->getHashedKey();
+        $viewer = $this->role('viewer', ['dashboard.view' => [1, 2]])->getHashedKey();
+        $target = User::factory()->createOne();
+        $uri = sprintf($uri, $target->getHashedKey());
+
+        $this->json($method, $uri, ['role_ids' => [$accounts, $viewer]])->assertForbidden();
+        $this->json($method, $uri, ['role_ids' => [$accounts]])->assertOk();
+        // One at a time is no way around it.
+        $this->patchJson("/v1/users/{$target->getHashedKey()}/roles", ['role_ids' => [$viewer]])->assertForbidden();
+
+        $this->assertSame(['accounts'], $target->fresh()->roles->pluck('name')->all());
+    }
+
+    public function testRolesAndDirectPermissionsCannotAddUpToTheManagersOwnLevel(): void
+    {
+        $target = User::factory()->createOne();
+        $target->givePermissionTo('users.edit', 'users.create');
+        $viewer = $this->role('viewer', ['dashboard.view' => [1, 2]])->getHashedKey();
+
+        $this->patchJson("/v1/users/{$target->getHashedKey()}/roles", ['role_ids' => [$viewer]])->assertForbidden();
+    }
+
+    public function testManagerCanSwapAndRemoveLowerRoles(): void
+    {
+        $first = $this->role('first', ['dashboard.view' => [1]]);
+        $second = $this->role('second', ['dashboard.view' => [2]]);
+        $target = User::factory()->createOne()->assignRole($first);
+        $uri = "/v1/users/{$target->getHashedKey()}/roles";
+
+        $this->putJson($uri, ['role_ids' => [$second->getHashedKey()]])->assertOk();
+        $this->assertSame(['second'], $target->fresh()->roles->pluck('name')->all());
+
+        $this->deleteJson($uri, ['role_ids' => [$second->getHashedKey()]])->assertOk();
+        $this->assertCount(0, $target->fresh()->roles);
+    }
+
     public function testOnlyAdminsCreateAccounts(): void
     {
         $payload = [
@@ -176,6 +275,15 @@ final class RoleAssignmentTest extends ApiTestCase
         $this->postJson('/v1/users', $payload)->assertCreated();
     }
 
+    /** @param array<string, int[]|null> $permissions */
+    private function actAsHolderOf(string $role, array $permissions): User
+    {
+        $user = User::factory()->createOne(['password' => 'Av@dakedavra1'])->assignRole($this->role($role, $permissions));
+        $this->actingAs($user, 'api');
+
+        return $user;
+    }
+
     /** @param array<string, int[]|null> $permissions name => department ids (null = every department) */
     private function role(string $name, array $permissions): Role
     {
@@ -185,6 +293,7 @@ final class RoleAssignmentTest extends ApiTestCase
                 'department_ids' => $departments === null ? null : json_encode($departments),
             ],
         ])->all());
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         return $role;
     }

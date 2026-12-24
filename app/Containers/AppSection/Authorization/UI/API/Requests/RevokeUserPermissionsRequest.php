@@ -29,6 +29,6 @@ final class RevokeUserPermissionsRequest extends ParentRequest
 
         // An unknown user is reported by the validation rules.
         return $actor->can('users.edit')
-            && ($target === null || AccessLevel::canChangePermissions($actor, $target, array_map(intval(...), (array) $this->permission_ids)));
+            && ($target === null || AccessLevel::canRevokePermissions($actor, $target));
     }
 }

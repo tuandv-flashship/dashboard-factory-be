@@ -29,6 +29,6 @@ final class AssignRolesToUserRequest extends ParentRequest
 
         // An unknown user is reported by the validation rules.
         return $actor->can('users.edit')
-            && ($target === null || AccessLevel::canChangeRoles($actor, $target, array_map(intval(...), (array) $this->role_ids)));
+            && ($target === null || AccessLevel::canAssignRoles($actor, $target, array_map(intval(...), (array) $this->role_ids)));
     }
 }
