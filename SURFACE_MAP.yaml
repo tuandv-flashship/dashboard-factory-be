@@ -1,0 +1,80 @@
+# SURFACE_MAP.yaml — dashboard-factory-be (Laravel 12 / Apiato 13, PHP >= 8.4)
+# Đọc file này đầu tiên. Mô hình bảo mật: docs/SECURITY.md (đọc trước khi đụng route, quyền, token, fplatform).
+# Mọi lệnh dưới đây đã chạy thật ngày 24/12/2026 trên hub, trừ mục `not_verified`.
+schema_version: 1.2
+project: dashboard-factory
+repo: dashboard-factory-be
+home_machine: hub
+db_isolation: repo_managed # scripts/isolated.sh: SQLite trong container dùng một lần, không đụng DB dev
+
+commands:
+  bootstrap: "bash scripts/isolated.sh install" # lần đầu tự dựng image có bcmath + gd (~50 giây)
+  # API thật với dữ liệu seed giả, khoá sinh tạm, không nối fplatform. Tham số 2 = origin FE cho CORS.
+  dev_up: "wt-dev up --name df-api --port 4490 -- bash $PWD/scripts/isolated.sh serve 4490 http://127.0.0.1:4493"
+  dev_down: "wt-dev down"
+  tier0_fast: # < 10 giây
+    test_unit_file: "bash scripts/isolated.sh test <path>"
+    test_filter: "bash scripts/isolated.sh test --filter <Class>"
+    core_invariants: "bash scripts/isolated.sh test --filter '(UntickedMachineEfficiency|DepartmentSummary|SyncHourlyRecordsPipeline|DtgMachineSplitter|RouteSecurityContract)'"
+    routes: "bash scripts/isolated.sh artisan route:list"
+    factory_context: "FACTORY=FLS bash scripts/isolated.sh artisan factory:info" # mặc định FACTORY=PD
+  tier1_gate:
+    # main @ 4b0965b CHƯA xanh: 663 test, 45 error + 94 failure có sẵn (chạy tách nhóm: 93) (fixture/factory cũ, kiểu cột
+    # Postgres trên SQLite, config test cũ, thiếu apidoc). Cổng = không thêm lỗi mới so với danh sách trên main.
+    test_full: "bash scripts/isolated.sh test"
+    factory_gate: "~/.local/bin/factory-gate --require-pack --base origin/main"
+
+not_verified:
+  - cmd: "source scripts/factory-env.sh && serve-all | serve-watch | serve-https"
+    reason: "Cần .env.fls/.env.pd thật, MySQL, Redis và FrankenPHP; script viết cho máy Mac (README)."
+  - cmd: "migrate-all | seed-all | fresh-all"
+    reason: "Ghi vào DB dev; fresh-all XOÁ cả 2 DB. Không chạy khi chủ máy chưa yêu cầu."
+  - cmd: "composer docs | docs-fix | refactor-audit | p0-baseline"
+    reason: "Gọi make nhưng repo không có Makefile."
+  - cmd: "bash scripts/check-doc-paths.sh ; bash scripts/check-container-readmes-schema.sh"
+    reason: "Chạy được nhưng đỏ sẵn trên main (README container thiếu mục, đường dẫn cũ): chưa dùng làm cổng."
+  - cmd: "vendor/bin/php-cs-fixer fix --dry-run <file> ; vendor/bin/phpstan analyse <file>"
+    reason: "Chạy được nhưng đỏ sẵn trên file đang có (thử app/Ship/Supports/DepartmentScope.php): chưa dùng làm cổng."
+  - cmd: "Đồng bộ fplatform, Horizon, Octane, Reverb"
+    reason: "Cần kết nối và khoá thật."
+
+real_test: # cách thử thật, không cần dữ liệu thật
+  - "Chạy dev_up, chờ GET http://127.0.0.1:4490/up trả 200 (~10 giây)."
+  - "POST /v1/clients/web/login với username + password của SuperAdminSeeder_2 (tài khoản giả, chỉ có trong SQLite tạm)."
+  - "GET /v1/production/hourly kèm Bearer token -> 200 có số theo giờ. Mở FE theo SURFACE_MAP.yaml của dashboard-fe để xem màn hình."
+  - "Giới hạn: seed không có shift_details nên GET /v1/production/lines/dtg/departments/dtg_print trả 500; API gọi fplatform cũng lỗi. Server là php -S, không phải Octane: lỗi giữ state giữa các request không lộ ra ở đây."
+  - "KHÔNG chạy phpunit trong container dev có DB_CONNECTION=mysql: LazilyRefreshDatabase sẽ xoá DB dev."
+
+surfaces: # cổng khi chạy theo README (Octane)
+  api_fls: { port: 8000, env_file: ".env.fls", database: "dashboard_fls_local", healthcheck: "http://localhost:8000/up" }
+  api_pd: { port: 8001, env_file: ".env.pd", database: "dashboard_pd_local", healthcheck: "http://localhost:8001/up" }
+
+generated_never_edit:
+  - "composer.lock"      # chỉ đổi qua composer
+  - "package-lock.json"  # chỉ đổi qua npm
+  - "docs/containers-index.md" # sinh bởi scripts/generate-containers-index.sh
+  - "app/Containers/Vendor/**" # composer cài vào
+  - "bootstrap/cache/**"
+  - "app/Containers/AppSection/*/Data/Migrations/**" # migration đã merge: viết migration mới, không sửa file cũ
+  - "app/Ship/Migrations/**"
+  - "database/migrations/**"
+
+critical_invariants:
+  - id: INV-FACTORY-01
+    paths: ["config/factory.php", "app/Containers/AppSection/FplatformData/**", "scripts/factory-env.sh"]
+    rule: "Một codebase, mỗi xưởng một instance với env, DB, Redis prefix riêng: FLS cổng 8000, PD cổng 8001. Xưởng lấy từ FactoryLine::current() (env FACTORY), không nhận từ client. Ngoại lệ có chủ ý: pick_dtf2 luôn lấy số FLS."
+  - id: INV-DTG-TOTAL-02
+    paths: ["app/Containers/AppSection/Production/Support/**", "app/Containers/AppSection/Production/Jobs/SyncDepartmentHourlyJob.php"]
+    rule: "Tổng bộ phận DTG không tính sản lượng của máy trong danh mục mà KHÔNG tick trong ca; máy đó vẫn hiện hàng riêng với KPI danh mục và in_shift=false. Ca cũ không tick máy nào, và máy ngoài danh mục: vẫn tính như trước."
+  - id: INV-DTG-CODE-03
+    paths: ["app/Containers/AppSection/Production/Support/DtgMachineKpi.php", "app/Containers/AppSection/FplatformData/Tasks/GetDtgPrintMachineSplitTask.php"]
+    rule: "printed_by của fplatform khớp machines.code không phân biệt hoa thường (strtolower cả 2 phía). Đổi code máy là mất khớp số liệu."
+  - id: INV-SYNC-TIMEOUT-04
+    paths: ["config/queue.php", "app/Containers/AppSection/FplatformData/Jobs/**", "app/Containers/AppSection/Production/Jobs/**"]
+    rule: "retry_after của Redis (180) phải lớn hơn timeout job dài nhất (150); job đồng bộ tries=1. Sai thứ tự thì job chạy trùng và nghẽn queue (sự cố 05/12/2026)."
+  - id: INV-FPLATFORM-RO-05
+    paths: ["app/Containers/AppSection/FplatformData/**"]
+    rule: "fplatform là DB của hệ khác: chỉ SELECT qua QueriesFplatform, tham số bind; lỗi kết nối trả null/[] và ghi log, không làm sập API."
+  - id: INV-SECURITY-06
+    paths: ["app/Containers/AppSection/*/UI/API/**", "app/Containers/AppSection/Auth*/**", "app/Ship/Supports/DepartmentScope.php"]
+    rule: "Giữ các bất biến S1-S9 trong docs/SECURITY.md."
