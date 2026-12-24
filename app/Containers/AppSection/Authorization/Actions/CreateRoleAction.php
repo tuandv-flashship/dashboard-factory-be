@@ -32,6 +32,8 @@ final class CreateRoleAction extends ParentAction
         if ($permissionIds !== null) {
             $departments = RoleDepartments::explicit($permissionIds, $permissionScopes ?? []);
             $role->permissions()->sync(RoleDepartments::toPivot($departments));
+            // Writing the pivot directly does not do this.
+            $role->forgetCachedPermissions();
             $role->load('permissions');
         }
 

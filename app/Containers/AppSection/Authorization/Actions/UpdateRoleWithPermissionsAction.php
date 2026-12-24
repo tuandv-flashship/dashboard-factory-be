@@ -36,6 +36,8 @@ final class UpdateRoleWithPermissionsAction extends ParentAction
         if ($permissionIds !== null) {
             $departments = RoleDepartments::inherited($permissionIds, $permissionScopes ?? []);
             $role->permissions()->sync(RoleDepartments::toPivot($departments));
+            // Writing the pivot directly does not do this.
+            $role->forgetCachedPermissions();
             $role->load('permissions');
 
             // Clear the repository cache so subsequent queries return fresh data
