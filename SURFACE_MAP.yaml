@@ -78,8 +78,8 @@ critical_invariants:
     cross_review: true
     paths: ["app/Containers/AppSection/FplatformData/**"]
     rule: "fplatform là DB của hệ khác: chỉ SELECT qua QueriesFplatform, tham số bind; lỗi kết nối trả null/[] và ghi log, không làm sập API."
-  # Không gồm Transformer của container nghiệp vụ (chạy sau khi đã kiểm quyền): thêm vào thì
-  # hơn một nửa thay đổi thường ngày bị đưa đi review chéo. Container chứa dữ liệu cá nhân, log, file thì lấy cả UI/API.
+  # Không gồm Transformer của container nghiệp vụ vì chạy sau khi đã kiểm quyền (phần tính KPI có INV-KPI-HOURLY-07).
+  # Container chứa dữ liệu cá nhân, log, file thì lấy cả UI/API.
   - id: INV-SECURITY-06
     cross_review: true
     paths:
@@ -91,3 +91,18 @@ critical_invariants:
       - "app/Ship/Supports/DepartmentScope.php"
       - "app/Ship/Broadcasting/**" # Reverb: thêm channel là thêm ranh giới quyền mới
     rule: "Giữ các bất biến S1-S9 trong docs/SECURITY.md."
+  - id: INV-KPI-HOURLY-07
+    cross_review: true
+    paths: ["app/Containers/AppSection/Production/UI/API/Transformers/HourlyRecordTransformer.php"]
+    rule: "Target từng giờ tính qua TargetEstimator từ KPI đã chụp trong shift_detail; chỉ lấy KPI hiện tại của bộ phận khi không có shift_detail, nếu không ca cũ sẽ đổi số khi KPI đổi. efficiency, missed, is_out_of_work cùng dựa trên target đó; target = 0 thì efficiency = 0."
+  - id: INV-DEPT-SCOPE-08 # Action/Task ngoài UI/API có kiểm phạm vi bộ phận; thêm file mới dùng DepartmentScope thì khai vào đây
+    cross_review: true
+    paths:
+      - "app/Containers/AppSection/Production/Actions/*HourlyIssueAction.php"
+      - "app/Containers/AppSection/Production/Tasks/AuthorizeDeptViewTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetAllLinesHourlyTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetIssueSummaryTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetPendingIssuesTask.php"
+      - "app/Containers/AppSection/Production/Tasks/ListHourlyIssuesTask.php"
+      - "app/Containers/AppSection/Department/Tasks/FindDepartmentsByLineIdTask.php"
+    rule: "Đọc dữ liệu theo bộ phận phải lọc bằng DepartmentScope (applyToQuery hoặc resolve), ghi phải qua DepartmentScope::check với đúng permission và department_id của chính bản ghi (S3 trong docs/SECURITY.md). Không bỏ bước này vì đã có kiểm permission ở Request."
