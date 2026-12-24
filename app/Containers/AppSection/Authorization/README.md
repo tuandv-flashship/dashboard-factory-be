@@ -107,7 +107,7 @@ PATCH /v1/roles/{role_id}
 - `department_ids = NULL` in pivot means **Global Access** (all departments).
 - `department_ids = [1,2,3]` means **Scoped Access** (only those departments).
 - SuperAdmin bypasses all scope checks. It comes only from the `admin` role.
-- Only admins grant the `admin` role. Holders of `users.edit` manage accounts, roles and direct permissions strictly below their own access, never their own (`Supports/AccessLevel`). What counts is the total the account ends up with; a direct permission counts as unlimited because it carries no departments.
+- Only admins grant the `admin` role. Holders of `users.edit` manage accounts, roles and direct permissions strictly below their own access, never their own (`Supports/AccessLevel`). The same goes for holders of `roles.create`, `roles.edit` and `roles.destroy`: only roles below their own access, not held by themselves or by an account they may not manage. What counts is the total the account ends up with; a direct permission counts as unlimited because it carries no departments.
 - No user means no departments: `DepartmentScope::resolve(null, ...)` returns `[]`.
 - Run `php artisan apiato:permissions-sync --prune` after config changes.
 

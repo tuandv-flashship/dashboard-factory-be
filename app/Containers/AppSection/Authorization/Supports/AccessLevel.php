@@ -85,6 +85,68 @@ final class AccessLevel
         return $actor->isSuperAdmin() || (!$actor->is($target) && self::canManage($actor, $target));
     }
 
+    /**
+     * May $actor create a role with these permissions?
+     *
+     * @param array<int, int[]|null> $permissions permission id => department ids (null = every department)
+     */
+    public static function canCreateRole(User $actor, array $permissions): bool
+    {
+        return $actor->isSuperAdmin() || self::isBelow(self::ofPermissionIds($permissions), $actor);
+    }
+
+    /** May $actor edit or delete $role? Not when they hold it, or when somebody they may not manage does. */
+    public static function canManageRole(User $actor, Role $role): bool
+    {
+        return $actor->isSuperAdmin() || self::roleStaysBelow($actor, $role, self::ofRole($role));
+    }
+
+    /**
+     * May $actor make $permissions the complete set of permissions of $role?
+     *
+     * @param array<int, int[]|null> $permissions permission id => department ids (null = every department)
+     */
+    public static function canSyncRolePermissions(User $actor, Role $role, array $permissions): bool
+    {
+        return $actor->isSuperAdmin()
+            || (self::canManageRole($actor, $role) && self::roleStaysBelow($actor, $role, self::ofPermissionIds($permissions)));
+    }
+
+    /**
+     * May $actor add these permissions, for every department, to $role?
+     *
+     * @param int[] $permissionIds
+     */
+    public static function canGiveRolePermissions(User $actor, Role $role, array $permissionIds): bool
+    {
+        $current = $role->permissions->mapWithKeys(static fn (Permission $permission): array => [
+            $permission->getKey() => DepartmentScope::decode($permission->pivot->department_ids),
+        ])->all();
+
+        // Permissions the role already has keep their departments.
+        return self::canSyncRolePermissions($actor, $role, $current + array_fill_keys($permissionIds, null));
+    }
+
+    /**
+     * Would $role with this access, and every account holding it, be below $actor?
+     *
+     * @param array<string, int[]|null> $access
+     */
+    private static function roleStaysBelow(User $actor, Role $role, array $access): bool
+    {
+        if ($role->name === RoleEnum::SUPER_ADMIN->value || $actor->roles->contains($role) || !self::isBelow($access, $actor)) {
+            return false;
+        }
+
+        return $role->users()->with(['roles.permissions', 'permissions'])->get()->every(
+            // Admins may do anything whatever their other roles say.
+            static fn (User $holder): bool => $holder->isSuperAdmin() || self::isBelow(
+                self::merge(self::combine($holder->roles->except([$role->getKey()]), $holder->permissions), $access),
+                $actor,
+            ),
+        );
+    }
+
     /** @return array<string, int[]|null> */
     private static function ofUser(User $user): array
     {
@@ -101,19 +163,61 @@ final class AccessLevel
      */
     private static function combine(Collection $roles, Collection $direct): array
     {
-        $access = array_fill_keys($direct->pluck('name')->all(), null);
+        return self::merge(array_fill_keys($direct->pluck('name')->all(), null), ...$roles->map(self::ofRole(...))->all());
+    }
 
-        foreach ($roles as $role) {
-            foreach ($role->permissions as $permission) {
-                $departments = DepartmentScope::decode($permission->pivot->department_ids);
-                $known = array_key_exists($permission->name, $access) ? $access[$permission->name] : [];
-                $access[$permission->name] = $departments === null || $known === null
+    /** @return array<string, int[]|null> */
+    private static function ofRole(Role $role): array
+    {
+        return self::merge(...$role->permissions->map(static fn (Permission $permission): array => self::ofPermission(
+            $permission,
+            DepartmentScope::decode($permission->pivot->department_ids),
+        ))->all());
+    }
+
+    /**
+     * @param array<int, int[]|null> $departments permission id => department ids
+     *
+     * @return array<string, int[]|null>
+     */
+    private static function ofPermissionIds(array $departments): array
+    {
+        return self::merge(...Permission::query()->findMany(array_keys($departments))
+            ->map(static fn (Permission $permission): array => self::ofPermission($permission, $departments[$permission->getKey()]))
+            ->all());
+    }
+
+    /**
+     * Departments only limit permissions on department data; stored with any other permission they mean nothing.
+     *
+     * @param int[]|null $departments
+     *
+     * @return array<string, int[]|null>
+     */
+    private static function ofPermission(Permission $permission, ?array $departments): array
+    {
+        return [$permission->name => PermissionRegistry::isDepartmentScopeable($permission->name) ? $departments : null];
+    }
+
+    /**
+     * @param array<string, int[]|null> ...$accesses
+     *
+     * @return array<string, int[]|null>
+     */
+    private static function merge(array ...$accesses): array
+    {
+        $merged = [];
+
+        foreach ($accesses as $access) {
+            foreach ($access as $name => $departments) {
+                $known = array_key_exists($name, $merged) ? $merged[$name] : [];
+                $merged[$name] = $departments === null || $known === null
                     ? null
                     : array_values(array_unique([...$known, ...$departments]));
             }
         }
 
-        return $access;
+        return $merged;
     }
 
     /**

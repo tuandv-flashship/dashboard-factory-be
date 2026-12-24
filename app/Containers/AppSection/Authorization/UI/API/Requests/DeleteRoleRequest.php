@@ -2,6 +2,8 @@
 
 namespace App\Containers\AppSection\Authorization\UI\API\Requests;
 
+use App\Containers\AppSection\Authorization\Models\Role;
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
 use App\Ship\Parents\Requests\Request as ParentRequest;
 
 final class DeleteRoleRequest extends ParentRequest
@@ -17,6 +19,11 @@ final class DeleteRoleRequest extends ParentRequest
 
     public function authorize(): bool
     {
-        return $this->user()?->can('roles.destroy') ?? false;
+        $actor = $this->authenticatedUser();
+        $role = Role::query()->find($this->role_id);
+
+        // An unknown role is reported later on.
+        return $actor->can('roles.destroy')
+            && ($role === null || AccessLevel::canManageRole($actor, $role));
     }
 }
