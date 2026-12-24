@@ -79,7 +79,7 @@ Job chạy định kỳ (mặc định mỗi **1 phút**, configurable) lấy t�
 
 | Method | Endpoint | Auth | Historical | Mô tả |
 |---|---|---|---|---|
-| GET | `/v1/orders/summary?date=&shift=` | Public ✅ | ✅ | Thống kê đơn hàng (per-line) |
+| GET | `/v1/orders/summary?date=&shift=` | Đăng nhập | ✅ | Thống kê đơn hàng (per-line) |
 
 ### Shift Resolution
 
@@ -202,7 +202,6 @@ Order/
 └── UI/API/
     ├── Controllers/GetOrderSummaryController.php  ← Cache::remember + tiered TTL
     ├── Routes/
-    │   ├── GetOrderSummary.v1.private.php
-    │   └── GetOrderSummary.v1.public.php          ← TV Dashboard
+    │   └── GetOrderSummary.v1.private.php
     └── Transformers/OrderSummaryTransformer.php
 ```

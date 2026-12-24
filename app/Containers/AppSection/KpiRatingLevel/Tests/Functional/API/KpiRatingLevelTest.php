@@ -444,7 +444,7 @@ final class KpiRatingLevelTest extends ApiTestCase
 
     // ── GetActive (Public) ──────────────────────────────
 
-    public function testGetActiveReturnsActiveLevelWithoutAuth(): void
+    public function testGetActiveReturnsActiveLevel(): void
     {
         $this->createRatingLevel([
             'name'           => 'Active Level',
@@ -452,7 +452,7 @@ final class KpiRatingLevelTest extends ApiTestCase
             'effective_until' => null,
         ]);
 
-        $response = $this->getJson(URL::action(GetActiveKpiRatingLevelController::class));
+        $response = $this->actingAs($this->admin, 'api')->getJson(URL::action(GetActiveKpiRatingLevelController::class));
 
         $response->assertOk()
             ->assertJson(fn (AssertableJson $json) => $json
@@ -479,7 +479,7 @@ final class KpiRatingLevelTest extends ApiTestCase
 
         GetActiveKpiRatingLevelTask::clearCache();
 
-        $response = $this->getJson(URL::action(GetActiveKpiRatingLevelController::class));
+        $response = $this->actingAs($this->admin, 'api')->getJson(URL::action(GetActiveKpiRatingLevelController::class));
 
         $response->assertOk()
             ->assertJson(fn (AssertableJson $json) => $json
@@ -491,7 +491,7 @@ final class KpiRatingLevelTest extends ApiTestCase
     public function testGetActiveReturnsDefaultWhenNoneActive(): void
     {
         // No records in DB at all
-        $response = $this->getJson(URL::action(GetActiveKpiRatingLevelController::class));
+        $response = $this->actingAs($this->admin, 'api')->getJson(URL::action(GetActiveKpiRatingLevelController::class));
 
         $response->assertOk()
             ->assertJson(fn (AssertableJson $json) => $json
@@ -511,7 +511,7 @@ final class KpiRatingLevelTest extends ApiTestCase
 
         GetActiveKpiRatingLevelTask::clearCache();
 
-        $response = $this->getJson(URL::action(GetActiveKpiRatingLevelController::class));
+        $response = $this->actingAs($this->admin, 'api')->getJson(URL::action(GetActiveKpiRatingLevelController::class));
 
         $response->assertOk()
             ->assertJson(fn (AssertableJson $json) => $json
@@ -530,7 +530,7 @@ final class KpiRatingLevelTest extends ApiTestCase
 
         GetActiveKpiRatingLevelTask::clearCache();
 
-        $response = $this->getJson(URL::action(GetActiveKpiRatingLevelController::class));
+        $response = $this->actingAs($this->admin, 'api')->getJson(URL::action(GetActiveKpiRatingLevelController::class));
 
         $response->assertOk()
             ->assertJson(fn (AssertableJson $json) => $json

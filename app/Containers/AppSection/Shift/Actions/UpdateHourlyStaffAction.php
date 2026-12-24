@@ -6,7 +6,6 @@ use App\Containers\AppSection\Production\Models\HourlyRecord;
 use App\Containers\AppSection\Production\Support\ProductionCacheKeys;
 use App\Containers\AppSection\Shift\Tasks\UpdateHourlyStaffTask;
 use App\Ship\Parents\Actions\Action as ParentAction;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 final class UpdateHourlyStaffAction extends ParentAction
@@ -63,8 +62,7 @@ final class UpdateHourlyStaffAction extends ParentAction
             }
             $busted[$comboKey] = true;
 
-            Cache::forget(ProductionCacheKeys::deptDetail($line->code, $dept->code, $date, $shiftNumber));
-            Cache::forget(ProductionCacheKeys::lineSummary($line->code, $date, $shiftNumber));
+            ProductionCacheKeys::flushDeptDetail($line->code, $dept->code, $date, $shiftNumber);
             ProductionCacheKeys::flushAllLinesHourly($date, $shiftNumber);
         }
     }

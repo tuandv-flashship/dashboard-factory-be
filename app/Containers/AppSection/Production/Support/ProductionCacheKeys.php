@@ -6,6 +6,7 @@ use App\Containers\AppSection\Department\Models\Department;
 use App\Containers\AppSection\Shift\Models\Shift;
 use App\Containers\AppSection\Shift\Models\ShiftDetail;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 /**
  * Centralized cache key definitions for production dashboard endpoints.
@@ -25,19 +26,33 @@ final class ProductionCacheKeys
     // ── Key builders ────────────────────────────────────────────────
 
     /**
-     * dept-detail:{line}:{dept}:{date}:{shift}
-     * Used by: GetDeptDetailController, SyncDepartmentHourlyJob
+     * dept-detail:{line}:{dept}:{date}:{shift}, scope-aware and versioned (see scoped()).
+     * Used by: GetDeptDetailController
+     *
+     * @param int[]|null $scopedDeptIds
      */
-    public static function deptDetail(string $line, string $dept, string $date, int|string $shift): string
+    public static function deptDetail(string $line, string $dept, string $date, int|string $shift, ?array $scopedDeptIds): string
+    {
+        return self::scoped(self::deptDetailBase($line, $dept, $date, $shift), $scopedDeptIds);
+    }
+
+    /**
+     * line-summary:{line}:{date}:{shift}, scope-aware and versioned (see scoped()).
+     * Used by: GetLineSummaryController
+     *
+     * @param int[]|null $scopedDeptIds
+     */
+    public static function lineSummary(string $line, string $date, int|string $shift, ?array $scopedDeptIds): string
+    {
+        return self::scoped(self::lineSummaryBase($line, $date, $shift), $scopedDeptIds);
+    }
+
+    private static function deptDetailBase(string $line, string $dept, string $date, int|string $shift): string
     {
         return "dept-detail:{$line}:{$dept}:{$date}:{$shift}";
     }
 
-    /**
-     * line-summary:{line}:{date}:{shift}
-     * Used by: GetLineSummaryController, SyncDepartmentHourlyJob
-     */
-    public static function lineSummary(string $line, string $date, int|string $shift): string
+    private static function lineSummaryBase(string $line, string $date, int|string $shift): string
     {
         return "line-summary:{$line}:{$date}:{$shift}";
     }
@@ -63,21 +78,28 @@ final class ProductionCacheKeys
     /**
      * Scope-aware, versioned cache key for all-lines-hourly.
      *
-     * Key format: all-lines-hourly:{date}:{shift}:v{version}:s{scopeHash}
-     *
-     * - scopeHash: md5 of sorted dept IDs (or 'global' for admins)
-     *   → users with identical department_scope share the same cache entry.
-     * - version: auto-incremented on flush → all old entries become orphaned
-     *   and expire naturally via TTL (2min today / 1hr historical).
-     *
      * Used by: GetAllLinesHourlyController
      *
-     * @param int[]|null $scopedDeptIds  null = global access, [] = no access, [1,2,...] = scoped
+     * @param int[]|null $scopedDeptIds
      */
     public static function allLinesHourlyScoped(string $date, int|string $shift, ?array $scopedDeptIds): string
     {
-        $base = self::allLinesHourly($date, $shift);
-        $ver  = (int) Cache::get("{$base}:ver", 0);
+        return self::scoped(self::allLinesHourly($date, $shift), $scopedDeptIds);
+    }
+
+    /**
+     * Key format: {base}:v{version}:s{scopeHash}
+     *
+     * - scopeHash: md5 of sorted dept IDs (or 'global' for admins)
+     *   → users with identical department_scope share the same cache entry.
+     * - version: replaced on flush → all old entries become orphaned
+     *   and expire naturally via TTL (2min today / 1hr historical).
+     *
+     * @param int[]|null $scopedDeptIds  null = global access, [] = no access, [1,2,...] = scoped
+     */
+    private static function scoped(string $base, ?array $scopedDeptIds): string
+    {
+        $ver  = Cache::get("{$base}:ver", 0);
 
         if ($scopedDeptIds === null) {
             $scopeHash = 'global';
@@ -144,15 +166,11 @@ final class ProductionCacheKeys
 
         $line = $dept->productionLine?->code;
 
-        $keys = array_filter([
-            $line ? self::deptDetail($line, $dept->code, $date, $shiftNum) : null,
-            $line ? self::lineSummary($line, $date, $shiftNum)             : null,
-            self::quality($date, $shiftNum),
-        ]);
-
-        foreach ($keys as $key) {
-            Cache::forget($key);
+        if ($line) {
+            self::flushDeptDetail($line, $dept->code, $date, $shiftNum);
         }
+
+        Cache::forget(self::quality($date, $shiftNum));
     }
 
     /**
@@ -189,8 +207,7 @@ final class ProductionCacheKeys
             $code = $detail->department?->code;
 
             if ($line && $code) {
-                $keys[] = self::deptDetail($line, $code, $date, $shiftNum);
-                $keys[] = self::lineSummary($line, $date, $shiftNum);
+                self::flushDeptDetail($line, $code, $date, $shiftNum);
             }
         }
 
@@ -205,14 +222,26 @@ final class ProductionCacheKeys
     /**
      * Invalidate all scope-specific allLinesHourly cache entries for a date+shift.
      *
-     * Instead of enumerating all scope hashes, we increment a version counter.
+     * Instead of enumerating all scope hashes, we replace the version in the key.
      * Old cache entries (with the previous version) become orphaned and expire
      * naturally via their TTL (2min for today, 1hr for historical).
      */
     public static function flushAllLinesHourly(string $date, int|string $shift): void
     {
-        $base = self::allLinesHourly($date, $shift);
-        Cache::increment("{$base}:ver");
+        self::bumpVersion(self::allLinesHourly($date, $shift));
+    }
+
+    /** Invalidate every scope-specific dept-detail entry, and the line-summary entries that contain the department. */
+    public static function flushDeptDetail(string $line, string $dept, string $date, int|string $shift): void
+    {
+        self::bumpVersion(self::deptDetailBase($line, $dept, $date, $shift));
+        self::bumpVersion(self::lineSummaryBase($line, $date, $shift));
+    }
+
+    private static function bumpVersion(string $base): void
+    {
+        // Lives longer than any entry it guards, and a random value never matches an older one.
+        Cache::put("{$base}:ver", Str::random(8), self::TTL_HISTORICAL * 2);
     }
 }
 

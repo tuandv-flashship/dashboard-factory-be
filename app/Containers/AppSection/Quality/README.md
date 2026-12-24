@@ -24,7 +24,7 @@ Container lưu trữ kết quả kiểm tra chất lượng tổng hợp cho m�
 
 | Method | Endpoint | Auth | Historical | Mô tả |
 |---|---|---|---|---|
-| GET | `/v1/quality?date=&shift=` | Public ✅ | ✅ | QC data (404 nếu chưa có) |
+| GET | `/v1/quality?date=&shift=` | Đăng nhập | ✅ | QC data (404 nếu chưa có) |
 
 **Query params (optional):**
 
@@ -108,7 +108,6 @@ Quality/
 └── UI/API/
     ├── Controllers/GetQualityDataController.php
     ├── Routes/
-    │   ├── GetQualityData.v1.private.php
-    │   └── GetQualityData.v1.public.php ← TV Dashboard
+    │   └── GetQualityData.v1.private.php
     └── Transformers/QualityRecordTransformer.php
 ```

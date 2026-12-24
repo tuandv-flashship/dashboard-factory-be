@@ -34,7 +34,7 @@ reason_categories     (Nhóm lỗi: Machine / Human / Material / Process)
 
 ## API Endpoints
 
-### Public
+### Cần đăng nhập
 
 #### `GET /v1/reason-codes`
 

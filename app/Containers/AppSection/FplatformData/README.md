@@ -112,7 +112,7 @@ SQL tham chiếu v4.0.0 nằm trong `sql/` directory (authoritative cho tồn đ
 
 ## API Endpoints
 
-### 1. GET `/v1/fplatform/daily-inventory` — Tồn đầu/cuối ngày (Public)
+### 1. GET `/v1/fplatform/daily-inventory` — Tồn đầu/cuối ngày (Private)
 
 | Param  | Type   | Required | Values                                                                                                                                                                                              | Default |
 | ------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
@@ -511,7 +511,7 @@ FplatformData/
     │   ├── GetHotshotOrdersRequest.php
     │   └── GetLogFileCutRequest.php            # 🆕
     └── Routes/
-        ├── GetDailyInventory.v1.public.php
+        ├── GetDailyInventory.v1.private.php
         ├── GetAllTeamsInventory.v1.private.php
         ├── GetHourlyMetrics.v1.private.php
         ├── GetHotshotOrders.v1.private.php

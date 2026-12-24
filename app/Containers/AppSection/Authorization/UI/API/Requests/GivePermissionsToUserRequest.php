@@ -2,6 +2,8 @@
 
 namespace App\Containers\AppSection\Authorization\UI\API\Requests;
 
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
+use App\Containers\AppSection\User\Models\User;
 use App\Ship\Parents\Requests\Request as ParentRequest;
 
 final class GivePermissionsToUserRequest extends ParentRequest
@@ -22,6 +24,11 @@ final class GivePermissionsToUserRequest extends ParentRequest
 
     public function authorize(): bool
     {
-        return $this->user()?->can('users.edit') ?? false;
+        $actor = $this->authenticatedUser();
+        $target = User::query()->find($this->user_id);
+
+        // An unknown user is reported by the validation rules.
+        return $actor->can('users.edit')
+            && ($target === null || AccessLevel::canChangePermissions($actor, $target, array_map(intval(...), (array) $this->permission_ids)));
     }
 }

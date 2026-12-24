@@ -13,4 +13,5 @@
 use App\Containers\AppSection\FplatformData\UI\API\Controllers\GetLogFileCutController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('fplatform/log-file-cut', GetLogFileCutController::class);
+Route::get('fplatform/log-file-cut', GetLogFileCutController::class)
+    ->middleware(['auth:api']);

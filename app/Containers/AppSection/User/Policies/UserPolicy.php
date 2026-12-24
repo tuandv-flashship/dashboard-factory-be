@@ -2,6 +2,7 @@
 
 namespace App\Containers\AppSection\User\Policies;
 
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
 use App\Containers\AppSection\User\Data\Repositories\UserRepository;
 use App\Containers\AppSection\User\Models\User;
 use App\Ship\Parents\Policies\Policy as ParentPolicy;
@@ -41,14 +42,11 @@ final class UserPolicy extends ParentPolicy
 
     public function update(User $user, int $userId): bool
     {
-        // Holders of the users.edit permission manage other people's accounts,
-        // everyone else may only edit their own profile.
-        if ($user->can('users.edit')) {
-            return true;
-        }
-
         $entity = $this->userRepository->findById($userId);
 
-        return $user->is($entity);
+        // Everyone may edit their own profile. Holders of the users.edit permission
+        // also manage the accounts below their own access level.
+        return $user->is($entity)
+            || ($entity instanceof User && $user->can('users.edit') && AccessLevel::canManage($user, $entity));
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Containers\AppSection\User\UI\API\Requests;
 
 use App\Containers\AppSection\Authorization\Enums\Role as RoleEnum;
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
 use App\Containers\AppSection\User\Enums\Gender;
 use App\Containers\AppSection\User\Enums\UserStatus;
 use App\Containers\AppSection\User\Models\User;
@@ -51,6 +52,20 @@ final class UpdateUserRequest extends ParentRequest
 
     public function authorize(): bool
     {
-        return $this->user()?->can('update', [User::class, $this->user_id]) ?? false;
+        $actor = $this->authenticatedUser();
+
+        if (!$actor->can('update', [User::class, $this->user_id])) {
+            return false;
+        }
+
+        // Without users.edit the role list is ignored, see UpdateUserController.
+        if (!$this->has('role_ids') || !$actor->can('users.edit')) {
+            return true;
+        }
+
+        $target = User::query()->find($this->user_id);
+
+        return $target === null
+            || AccessLevel::canSyncRoles($actor, $target, array_map(intval(...), (array) $this->role_ids));
     }
 }

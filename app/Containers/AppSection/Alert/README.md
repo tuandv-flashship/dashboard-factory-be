@@ -25,7 +25,7 @@ Container lưu trữ và phục vụ các cảnh báo sản xuất theo 3 mức 
 
 | Method | Endpoint | Auth | Mô tả |
 |---|---|---|---|
-| GET | `/v1/alerts` | Public ✅ | Cảnh báo chưa xử lý, mới nhất trước |
+| GET | `/v1/alerts` | Đăng nhập | Cảnh báo chưa xử lý, mới nhất trước |
 
 **Query params:** `line` (optional): `dtf1`, `dtf2`, `dtg` — bao gồm alerts `line=all`
 
@@ -75,7 +75,6 @@ Alert/
 └── UI/API/
     ├── Controllers/GetAlertsController.php
     ├── Routes/
-    │   ├── GetAlerts.v1.private.php
-    │   └── GetAlerts.v1.public.php ← TV Dashboard
+    │   └── GetAlerts.v1.private.php
     └── Transformers/AlertTransformer.php
 ```

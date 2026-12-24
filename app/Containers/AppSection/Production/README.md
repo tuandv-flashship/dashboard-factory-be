@@ -102,10 +102,10 @@ Job chạy định kỳ (mặc định **5 phút**, configurable) lấy dữ li�
 
 | Method | Endpoint | Auth | Historical | Mô tả |
 |---|---|---|---|---|
-| GET | `/v1/production/hourly?date=&shift=` | Public ✅ | ✅ | **Tất cả lines → depts → hourly** |
-| GET | `/v1/production/lines` | Public ✅ | ❌ | 4 production lines + departments |
-| GET | `/v1/production/lines/{line}?date=&shift=` | Public ✅ | ✅ | Summary toàn bộ line (hourly records) |
-| GET | `/v1/production/lines/{line}/departments/{dept}?date=&shift=` | Public ✅ | ✅ | Chi tiết 1 dept (hourly + issues) |
+| GET | `/v1/production/hourly?date=&shift=` | Đăng nhập | ✅ | **Tất cả lines → depts → hourly** |
+| GET | `/v1/production/lines` | Đăng nhập | ❌ | 4 production lines + departments |
+| GET | `/v1/production/lines/{line}?date=&shift=` | Đăng nhập | ✅ | Summary toàn bộ line (hourly records) |
+| GET | `/v1/production/lines/{line}/departments/{dept}?date=&shift=` | Đăng nhập | ✅ | Chi tiết 1 dept (hourly + issues) |
 
 ### Admin Endpoints (🔒 Bearer Token)
 
@@ -208,8 +208,7 @@ GET /v1/admin/production-lines?include=departments&dept_factory=PD&dept_active=1
 ```
 
 ### Optimizations
-- **Caching:** `/hourly` → 2 phút (today), 1 giờ (historical). `/lines/{line}` → 1 giờ (historical only)
-- **Rate Limiting:** `throttle:60,1` (60 req/phút/IP) trên tất cả public routes
+- **Caching:** `/hourly` → 2 phút (today), 1 giờ (historical). `/lines/{line}` và chi tiết bộ phận → 1 giờ (historical only), khoá cache mang phạm vi bộ phận
 - **Eager Loading:** `->with('issues')` trong `GetDeptDetailTask`
 - **Single Query:** `/hourly` chỉ 1 SQL query cho tất cả hourly records
 

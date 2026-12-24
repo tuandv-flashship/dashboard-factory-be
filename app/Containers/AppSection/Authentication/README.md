@@ -12,7 +12,6 @@ Container path: `app/Containers/AppSection/Authentication`
 ### API Routes
 
 API route files:
-- `app/Containers/AppSection/Authentication/UI/API/Routes/RegisterUser.v1.private.php`
 - `app/Containers/AppSection/Authentication/UI/API/Routes/RevokeToken.v1.private.php`
 - `app/Containers/AppSection/Authentication/UI/API/Routes/Passport.v1.private.php`
 - `app/Containers/AppSection/Authentication/UI/API/Routes/WebClient/IssueToken.v1.private.php`
@@ -42,7 +41,7 @@ Common env keys:
 - `CLIENT_MEMBER_ID`, `CLIENT_MEMBER_SECRET`
 - `CLIENT_MOBILE_ID`, `CLIENT_MOBILE_SECRET`
 - `API_TOKEN_EXPIRES`, `API_REFRESH_TOKEN_EXPIRES`
-- `AUTH_REGISTER_THROTTLE`, `AUTH_WEB_LOGIN_THROTTLE`
+- `AUTH_WEB_LOGIN_THROTTLE`
 - `AUTH_WEB_REFRESH_THROTTLE`
 - `AUTH_WELCOME_THROTTLE`
 - `AUTH_FORGOT_PASSWORD_THROTTLE`, `AUTH_RESET_PASSWORD_THROTTLE`
@@ -55,7 +54,10 @@ Common env keys:
 - OAuth token TTL and refresh TTL are controlled centrally in auth config.
 - Passport keys must exist before issuing tokens.
 - Use separate OAuth client IDs/secrets per channel to keep revocation/rotation isolated.
-- Public auth routes (`register`, `clients/web/login`, `clients/web/refresh`) are rate-limited via `appSection-authentication.throttle`.
+- Public auth routes (`clients/web/login`, `clients/web/refresh`) are rate-limited via `appSection-authentication.throttle`.
+- There is no self-registration: an admin creates accounts with `POST /v1/users`.
+- Only accounts with status `active` can log in, refresh a token or use an existing token or web session (`AuthServiceProvider`, `ActiveUserRefreshTokenRepository`).
+- Leaving `active` or resetting the password revokes every token; changing your own password keeps only the current one (`User::booted`).
 - Password reset routes (`forgot-password`, `reset-password`) are also rate-limited via the same throttle config group.
 - Sensitive authenticated routes (`email/verify`, `email/verification-notification`) are also rate-limited via the same throttle config group.
 - Sensitive flows also emit audit trail entries in `audit_histories` (web client login, logout/revoke token, password reset success, email verification success).

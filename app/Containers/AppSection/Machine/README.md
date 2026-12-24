@@ -24,8 +24,8 @@ Container quản lý tất cả máy móc/thiết bị trong xưởng in — t�
 
 | Method | Endpoint | Auth | Mô tả |
 |---|---|---|---|
-| GET | `/v1/machines` | Public ✅ | Tất cả máy active, sort by sort_order |
-| GET | `/v1/machines/{line}` | Public ✅ | Máy theo line (`dtf1`, `dtf2`, `dtg`) |
+| GET | `/v1/machines` | Đăng nhập | Tất cả máy active, sort by sort_order |
+| GET | `/v1/machines/{line}` | Đăng nhập | Máy theo line (`dtf1`, `dtf2`, `dtg`) |
 | PATCH | `/v1/machines/{id}/status` | Private 🔒 | Cập nhật trạng thái máy |
 
 **PATCH body:**
@@ -101,9 +101,7 @@ Machine/
     ├── Requests/UpdateMachineStatusRequest.php
     ├── Routes/
     │   ├── GetAllMachines.v1.private.php
-    │   ├── GetAllMachines.v1.public.php      ← TV Dashboard
     │   ├── GetMachinesByLine.v1.private.php
-    │   ├── GetMachinesByLine.v1.public.php   ← TV Dashboard
     │   └── UpdateMachineStatus.v1.private.php
     └── Transformers/MachineTransformer.php
 ```

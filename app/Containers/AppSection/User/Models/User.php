@@ -8,8 +8,12 @@ use App\Containers\AppSection\User\Data\Collections\UserCollection;
 use App\Containers\AppSection\User\Enums\Gender;
 use App\Containers\AppSection\User\Enums\UserStatus;
 use App\Ship\Parents\Models\UserModel as ParentUserModel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Laravel\Passport\Passport;
 
 final class User extends ParentUserModel
 {
@@ -63,17 +67,26 @@ final class User extends ParentUserModel
             ?? self::query()->where($isEmail ? 'username' : 'email', $identifier)->first();
     }
 
+    /** Used by Passport's password grant: the account must be active as well. */
+    public function validateForPassportPasswordGrant(string $password): bool
+    {
+        return Hash::check($password, $this->getAuthPassword()) && $this->status === UserStatus::ACTIVE;
+    }
+
     public function isSuperAdmin(): bool
     {
-        if ($this->email && in_array($this->email, config('appSection-authorization.super_admins', []))) {
-            return true;
-        }
+        return $this->hasRole(RoleEnum::SUPER_ADMIN);
+    }
 
-        if (!$this->hasRole(RoleEnum::SUPER_ADMIN)) {
-            return false;
-        }
+    /** Revoke the access and refresh tokens of this user. */
+    public function revokeTokens(string|null $exceptTokenId = null): void
+    {
+        $tokenIds = $this->tokens()
+            ->when($exceptTokenId, static fn (Builder $query) => $query->whereKeyNot($exceptTokenId))
+            ->pluck('id');
 
-        return true;
+        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $tokenIds)->update(['revoked' => true]);
+        Passport::token()->newQuery()->whereKey($tokenIds)->update(['revoked' => true]);
     }
 
     protected function email(): Attribute
@@ -97,6 +110,16 @@ final class User extends ParentUserModel
         static::creating(function (User $user) {
             if (empty($user->username) && $user->email) {
                 $user->username = self::generateUniqueUsername($user->email);
+            }
+        });
+
+        static::updated(static function (User $user) {
+            if ($user->wasChanged('status') && $user->status !== UserStatus::ACTIVE) {
+                $user->revokeTokens();
+            } elseif ($user->wasChanged('password')) {
+                // Changing your own password keeps the session you are using.
+                $current = Auth::guard('api')->user();
+                $user->revokeTokens($user->is($current) ? $current->token()?->oauth_access_token_id : null);
             }
         });
     }

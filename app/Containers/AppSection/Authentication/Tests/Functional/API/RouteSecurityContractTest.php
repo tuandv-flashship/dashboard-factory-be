@@ -9,10 +9,6 @@ final class RouteSecurityContractTest extends ApiTestCase
 {
     public function testAuthenticationCriticalRoutesKeepSecurityMiddlewareContract(): void
     {
-        $this->assertRouteHasMiddleware('api_auth_register_user', [
-            'throttle:' . config('appSection-authentication.throttle.register', '6,1'),
-        ]);
-
         $this->assertRouteHasMiddleware('api_auth_web_issue_token', [
             'throttle:' . config('appSection-authentication.throttle.web_login', '10,1'),
         ]);
