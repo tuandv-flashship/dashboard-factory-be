@@ -59,8 +59,10 @@ generated_never_edit:
   - "app/Ship/Migrations/**"
   - "database/migrations/**"
 
+# cross_review: true = luôn cần review chéo model, kể cả khi mẫu phủ rộng (>5% file). Luật không có khoá là vùng hẹp, gate tự nâng mức.
 critical_invariants:
   - id: INV-FACTORY-01
+    cross_review: true
     paths: ["config/factory.php", "app/Containers/AppSection/FplatformData/**", "scripts/factory-env.sh"]
     rule: "Một codebase, mỗi xưởng một instance với env, DB, Redis prefix riêng: FLS cổng 8000, PD cổng 8001. Xưởng lấy từ FactoryLine::current() (env FACTORY), không nhận từ client. Ngoại lệ có chủ ý: pick_dtf2 luôn lấy số FLS."
   - id: INV-DTG-TOTAL-02
@@ -73,8 +75,34 @@ critical_invariants:
     paths: ["config/queue.php", "app/Containers/AppSection/FplatformData/Jobs/**", "app/Containers/AppSection/Production/Jobs/**"]
     rule: "retry_after của Redis (180) phải lớn hơn timeout job dài nhất (150); job đồng bộ tries=1. Sai thứ tự thì job chạy trùng và nghẽn queue (sự cố 05/12/2026)."
   - id: INV-FPLATFORM-RO-05
+    cross_review: true
     paths: ["app/Containers/AppSection/FplatformData/**"]
     rule: "fplatform là DB của hệ khác: chỉ SELECT qua QueriesFplatform, tham số bind; lỗi kết nối trả null/[] và ghi log, không làm sập API."
+  # Không gồm Transformer của container nghiệp vụ vì chạy sau khi đã kiểm quyền (phần tính KPI có INV-KPI-HOURLY-07).
+  # Container chứa dữ liệu cá nhân, log, file thì lấy cả UI/API.
   - id: INV-SECURITY-06
-    paths: ["app/Containers/AppSection/*/UI/API/**", "app/Containers/AppSection/Auth*/**", "app/Ship/Supports/DepartmentScope.php"]
+    cross_review: true
+    paths:
+      - "app/Containers/AppSection/Auth*/**"
+      - "app/Containers/AppSection/*/UI/API/Routes/**"
+      - "app/Containers/AppSection/*/UI/API/Requests/**"
+      - "app/Containers/AppSection/*/UI/API/Controllers/**"
+      - "app/Containers/AppSection/{User,AuditLog,RequestLog,Media}/UI/API/**"
+      - "app/Ship/Supports/DepartmentScope.php"
+      - "app/Ship/Broadcasting/**" # Reverb: thêm channel là thêm ranh giới quyền mới
     rule: "Giữ các bất biến S1-S9 trong docs/SECURITY.md."
+  - id: INV-KPI-HOURLY-07
+    cross_review: true
+    paths: ["app/Containers/AppSection/Production/UI/API/Transformers/HourlyRecordTransformer.php"]
+    rule: "Target từng giờ tính qua TargetEstimator từ KPI đã chụp trong shift_detail; chỉ lấy KPI hiện tại của bộ phận khi không có shift_detail, nếu không ca cũ sẽ đổi số khi KPI đổi. efficiency, missed, is_out_of_work cùng dựa trên target đó; target = 0 thì efficiency = 0."
+  - id: INV-DEPT-SCOPE-08 # Action/Task ngoài UI/API có kiểm phạm vi bộ phận; thêm file mới dùng DepartmentScope thì khai vào đây
+    cross_review: true
+    paths:
+      - "app/Containers/AppSection/Production/Actions/*HourlyIssueAction.php"
+      - "app/Containers/AppSection/Production/Tasks/AuthorizeDeptViewTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetAllLinesHourlyTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetIssueSummaryTask.php"
+      - "app/Containers/AppSection/Production/Tasks/GetPendingIssuesTask.php"
+      - "app/Containers/AppSection/Production/Tasks/ListHourlyIssuesTask.php"
+      - "app/Containers/AppSection/Department/Tasks/FindDepartmentsByLineIdTask.php"
+    rule: "Đọc dữ liệu theo bộ phận phải lọc bằng DepartmentScope (applyToQuery hoặc resolve), ghi phải qua DepartmentScope::check với đúng permission và department_id của chính bản ghi (S3 trong docs/SECURITY.md). Không bỏ bước này vì đã có kiểm permission ở Request."
