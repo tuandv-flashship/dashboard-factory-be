@@ -7,32 +7,20 @@ use Illuminate\Database\Eloquent\Builder;
 
 final class DepartmentScope
 {
-    /** Per-request cache: "userId:permissionFlag" → resolved result. */
-    private static array $cache = [];
-
     /**
      * Resolve department IDs mà user được phép truy cập cho 1 permission.
+     *
+     * Không giữ kết quả trong biến static: Octane dùng lại tiến trình cho nhiều request.
+     * roles.permissions đã nạp sẵn trên $user nên gọi lại không tốn thêm query.
      *
      * @return int[]|null  null = global, [] = denied, [1,2,3] = scoped
      */
     public static function resolve(?Authenticatable $user, string $permissionFlag): ?array
     {
-        // Unauthenticated (public route) → global access
         if ($user === null) {
-            return null;
+            return [];
         }
 
-        $key = $user->getAuthIdentifier() . ':' . $permissionFlag;
-
-        if (array_key_exists($key, self::$cache)) {
-            return self::$cache[$key];
-        }
-
-        return self::$cache[$key] = self::doResolve($user, $permissionFlag);
-    }
-
-    private static function doResolve(Authenticatable $user, string $permissionFlag): ?array
-    {
         // SuperAdmin → luôn global
         if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
             return null;
@@ -51,20 +39,33 @@ final class DepartmentScope
                 continue;
             }
 
-            $raw = $rolePerm->pivot->department_ids;
+            $ids = self::decode($rolePerm->pivot->department_ids);
 
             // NULL = role này cho global access → user global
-            if ($raw === null) {
+            if ($ids === null) {
                 return null;
             }
 
-            $ids = is_string($raw) ? json_decode($raw, true) : $raw;
-            if (is_array($ids)) {
-                $allDeptIds = array_merge($allDeptIds, array_map('intval', $ids));
-            }
+            $allDeptIds = array_merge($allDeptIds, $ids);
         }
 
         return array_values(array_unique($allDeptIds));
+    }
+
+    /**
+     * Đọc cột pivot department_ids.
+     *
+     * @return int[]|null  null = global
+     */
+    public static function decode(array|string|null $raw): ?array
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        $ids = is_string($raw) ? json_decode($raw, true) : $raw;
+
+        return is_array($ids) ? array_map('intval', $ids) : [];
     }
 
     /**
@@ -96,11 +97,5 @@ final class DepartmentScope
         $ids = self::resolve($user, $permissionFlag);
 
         return $ids === null || in_array($departmentId, $ids, true);
-    }
-
-    /** Clear per-request cache (useful in tests). */
-    public static function flush(): void
-    {
-        self::$cache = [];
     }
 }

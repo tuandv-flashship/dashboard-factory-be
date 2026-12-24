@@ -2,6 +2,8 @@
 
 namespace App\Containers\AppSection\Authorization\UI\API\Requests;
 
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
+use App\Containers\AppSection\Authorization\Supports\RoleDepartments;
 use App\Ship\Parents\Requests\Request as ParentRequest;
 
 final class CreateRoleRequest extends ParentRequest
@@ -30,6 +32,11 @@ final class CreateRoleRequest extends ParentRequest
 
     public function authorize(): bool
     {
-        return $this->user()?->can('roles.create') ?? false;
+        $actor = $this->authenticatedUser();
+
+        return $actor->can('roles.create') && AccessLevel::canCreateRole($actor, RoleDepartments::explicit(
+            array_map(intval(...), (array) $this->permission_ids),
+            (array) $this->permission_scopes,
+        ));
     }
 }

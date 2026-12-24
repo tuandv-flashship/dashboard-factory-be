@@ -115,11 +115,11 @@ protected function status(): Attribute
 
 ## API Endpoints
 
-### Public API
+### API đọc mức active
 
 | Method | Endpoint                       | Auth                         | Mô tả                        |
 | ------ | ------------------------------ | ---------------------------- | ---------------------------- |
-| GET    | `/v1/kpi-rating-levels/active` | 🔓 Public (throttle: 60/min) | Lấy mức đánh giá đang active |
+| GET    | `/v1/kpi-rating-levels/active` | `auth:api` (mọi user đăng nhập) | Lấy mức đánh giá đang active |
 
 **Logic:**
 
@@ -567,10 +567,10 @@ GetDefaultKpiRatingLevelRequest (auth:api, kpi-rating-levels.store)
       → config('appSection-kpiRatingLevel.default') → raw JSON
 ```
 
-### Flow lấy mức active (Public)
+### Flow lấy mức active (cần đăng nhập)
 
 ```
-GetActiveKpiRatingLevelRequest (no auth, always true)
+GetActiveKpiRatingLevelRequest (auth:api, mọi user đăng nhập)
   → GetActiveKpiRatingLevelController
     → GetActiveKpiRatingLevelAction
       → GetActiveKpiRatingLevelTask
@@ -649,7 +649,7 @@ GET /v1/admin/kpi-rating-levels/default
 
 > ⚠️ Khi submit form có `details`, FE **phải gửi toàn bộ** details array. Server xóa hết details cũ và tạo lại từ array mới.
 
-### 5. Public API — Mức đánh giá hiện hành
+### 5. Mức đánh giá hiện hành
 
 ```
 GET /v1/kpi-rating-levels/active
@@ -669,7 +669,7 @@ KpiRatingLevel/
 │   ├── CreateKpiRatingLevelAction.php      ← DB transaction: create parent + sync details
 │   ├── DeleteKpiRatingLevelAction.php      ← Find then delete (cascade)
 │   ├── FindKpiRatingLevelAction.php
-│   ├── GetActiveKpiRatingLevelAction.php   ← Public API
+│   ├── GetActiveKpiRatingLevelAction.php
 │   ├── GetDefaultKpiRatingLevelAction.php  ← Trả về config default (cho form tạo mới)
 │   ├── ListKpiRatingLevelsAction.php
 │   └── UpdateKpiRatingLevelAction.php      ← DB transaction: update parent + sync details
@@ -703,7 +703,7 @@ KpiRatingLevel/
     │   ├── CreateKpiRatingLevelController.php
     │   ├── DeleteKpiRatingLevelController.php
     │   ├── FindKpiRatingLevelController.php
-    │   ├── GetActiveKpiRatingLevelController.php    ← Public endpoint
+    │   ├── GetActiveKpiRatingLevelController.php
     │   ├── GetDefaultKpiRatingLevelController.php   ← Trả về config default
     │   ├── ListKpiRatingLevelsController.php
     │   └── UpdateKpiRatingLevelController.php
@@ -711,7 +711,7 @@ KpiRatingLevel/
     │   ├── CreateKpiRatingLevelRequest.php           ← Nested details validation
     │   ├── DeleteKpiRatingLevelRequest.php
     │   ├── FindKpiRatingLevelRequest.php
-    │   ├── GetActiveKpiRatingLevelRequest.php        ← No auth (public)
+    │   ├── GetActiveKpiRatingLevelRequest.php        ← Mọi user đăng nhập
     │   ├── GetDefaultKpiRatingLevelRequest.php       ← kpi-rating-levels.store
     │   ├── ListKpiRatingLevelsRequest.php
     │   └── UpdateKpiRatingLevelRequest.php           ← Partial update support
@@ -719,7 +719,7 @@ KpiRatingLevel/
     │   ├── CreateKpiRatingLevel.v1.private.php
     │   ├── DeleteKpiRatingLevel.v1.private.php
     │   ├── FindKpiRatingLevel.v1.private.php
-    │   ├── GetActiveKpiRatingLevel.v1.public.php     ← Public route
+    │   ├── GetActiveKpiRatingLevel.v1.private.php    ← Mọi user đăng nhập
     │   ├── GetDefaultKpiRatingLevel.v1.private.php   ← Admin route (default values)
     │   ├── ListKpiRatingLevels.v1.private.php
     │   └── UpdateKpiRatingLevel.v1.private.php

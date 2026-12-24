@@ -196,6 +196,7 @@ final class RolePermissionSeeder_2 extends ParentSeeder
                 }
 
                 $role->permissions()->sync($syncData);
+                $role->forgetCachedPermissions();
             }
         }
     }

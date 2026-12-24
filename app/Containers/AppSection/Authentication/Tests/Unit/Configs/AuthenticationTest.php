@@ -30,7 +30,6 @@ final class AuthenticationTest extends UnitTestCase
             'refresh-tokens-expire-in' => env('API_REFRESH_TOKEN_EXPIRES', 43200),
             'throttle' => [
                 'welcome' => env('AUTH_WELCOME_THROTTLE', '120,1'),
-                'register' => env('AUTH_REGISTER_THROTTLE', '6,1'),
                 'web_login' => env('AUTH_WEB_LOGIN_THROTTLE', '10,1'),
                 'web_refresh' => env('AUTH_WEB_REFRESH_THROTTLE', '20,1'),
                 'forgot_password' => env('AUTH_FORGOT_PASSWORD_THROTTLE', '6,1'),

@@ -41,19 +41,17 @@ trait InvalidatesHourlyIssueCache
 
         $line = $dept->productionLine?->code;
 
-        $keys = array_filter([
-            $line ? ProductionCacheKeys::deptDetail($line, $dept->code, $date, $shiftNum) : null,
-            $line ? ProductionCacheKeys::lineSummary($line, $date, $shiftNum)             : null,
-            ProductionCacheKeys::quality($date, $shiftNum),
-        ]);
-
-        foreach ($keys as $key) {
-            Cache::forget($key);
+        if ($line) {
+            ProductionCacheKeys::flushDeptDetail($line, $dept->code, $date, $shiftNum);
         }
+
+        Cache::forget(ProductionCacheKeys::quality($date, $shiftNum));
 
         Log::debug('[HourlyIssue] Cache invalidated after issue mutation.', [
             'issue_id' => $issue->id,
-            'keys'     => array_values($keys),
+            'dept'     => $dept->code,
+            'date'     => $date,
+            'shift'    => $shiftNum,
         ]);
     }
 }

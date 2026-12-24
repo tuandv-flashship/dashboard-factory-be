@@ -15,4 +15,4 @@ use App\Containers\AppSection\FplatformData\UI\API\Controllers\GetDailyInventory
 use Illuminate\Support\Facades\Route;
 
 Route::get('fplatform/daily-inventory', GetDailyInventoryController::class)
-    ->middleware('throttle:60,1');
+    ->middleware(['auth:api']);

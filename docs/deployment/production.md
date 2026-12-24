@@ -449,6 +449,8 @@ cd /var/www/dashboard-pd && php artisan migrate --force
 # Seed initial data (users, departments, machines, shift templates)
 cd /var/www/dashboard-fls && php artisan db:seed --force
 cd /var/www/dashboard-pd && php artisan db:seed --force
+# ⚠️ Seeder tạo tài khoản admin với mật khẩu mẫu: đăng nhập và ĐỔI MẬT KHẨU NGAY ở cả 2 xưởng,
+#    trước khi mở domain cho người dùng.
 
 # Sync permissions từ container configs vào bảng permissions
 cd /var/www/dashboard-fls && php artisan apiato:permissions-sync
@@ -800,6 +802,7 @@ sudo certbot renew --dry-run
 □ php artisan key:generate đã chạy
 □ php artisan migrate --force đã chạy
 □ php artisan db:seed --force đã chạy
+□ Mật khẩu tài khoản admin do seeder tạo đã được đổi (cả FLS + PD)
 □ php artisan apiato:permissions-sync đã chạy (cả FLS + PD)
 □ Passport clients đã tạo (passport:client --password) cho cả FLS + PD
 □ CLIENT_WEB_ID / CLIENT_WEB_SECRET đã điền vào .env cả 2 factory

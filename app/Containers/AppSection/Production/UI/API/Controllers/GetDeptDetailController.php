@@ -5,12 +5,14 @@ namespace App\Containers\AppSection\Production\UI\API\Controllers;
 use App\Containers\AppSection\Department\Enums\ProductivityType;
 use App\Containers\AppSection\Production\Actions\GetDeptDetailAction;
 use App\Containers\AppSection\Production\Support\DepartmentSummary;
+use App\Containers\AppSection\Production\Tasks\AuthorizeDeptViewTask;
 use App\Containers\AppSection\Production\UI\API\Transformers\HourlyIssueTransformer;
 use App\Containers\AppSection\Production\UI\API\Transformers\HourlyRecordTransformer;
 use App\Containers\AppSection\Production\UI\API\Transformers\ShiftTransformer;
 use App\Containers\AppSection\Shift\UI\API\Transformers\ShiftDetailTransformer;
 use App\Ship\Parents\Controllers\ApiController;
 use App\Ship\Requests\ShiftFilterRequest;
+use App\Ship\Supports\DepartmentScope;
 use App\Containers\AppSection\Production\Support\ProductionCacheKeys;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
@@ -19,6 +21,7 @@ final class GetDeptDetailController extends ApiController
 {
     public function __construct(
         private readonly GetDeptDetailAction $action,
+        private readonly AuthorizeDeptViewTask $authorizeDeptViewTask,
     ) {
     }
 
@@ -27,8 +30,12 @@ final class GetDeptDetailController extends ApiController
         $date  = $request->filterDate();
         $shift = $request->filterShift();
 
-        $cacheKey = ProductionCacheKeys::isHistorical($date)
-            ? ProductionCacheKeys::deptDetail($line, $dept, $date, $shift)
+        // Before the cache: a cached answer must not reach someone without access.
+        $this->authorizeDeptViewTask->run($line, $dept);
+
+        $scopedDeptIds = DepartmentScope::resolve(auth()->user(), 'dashboard.view');
+        $cacheKey = $shift !== null && ProductionCacheKeys::isHistorical($date)
+            ? ProductionCacheKeys::deptDetail($line, $dept, $date, $shift, $scopedDeptIds)
             : null;
 
         if ($cacheKey && Cache::has($cacheKey)) {

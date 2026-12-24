@@ -9,6 +9,7 @@ use App\Containers\AppSection\Shift\UI\API\Transformers\ShiftDetailTransformer;
 use App\Containers\AppSection\Shift\UI\API\Transformers\ShiftTransformer;
 use App\Ship\Parents\Controllers\ApiController;
 use App\Ship\Requests\ShiftFilterRequest;
+use App\Ship\Supports\DepartmentScope;
 use App\Containers\AppSection\Production\Support\ProductionCacheKeys;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
@@ -25,8 +26,9 @@ final class GetLineSummaryController extends ApiController
         $date  = $request->filterDate();
         $shift = $request->filterShift();
 
-        $cacheKey = ProductionCacheKeys::isHistorical($date)
-            ? ProductionCacheKeys::lineSummary($line, $date, $shift)
+        $scopedDeptIds = DepartmentScope::resolve(auth()->user(), 'dashboard.view');
+        $cacheKey = $shift !== null && ProductionCacheKeys::isHistorical($date)
+            ? ProductionCacheKeys::lineSummary($line, $date, $shift, $scopedDeptIds)
             : null;
 
         if ($cacheKey && Cache::has($cacheKey)) {

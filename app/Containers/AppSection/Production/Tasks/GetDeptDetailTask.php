@@ -2,17 +2,18 @@
 
 namespace App\Containers\AppSection\Production\Tasks;
 
-use App\Containers\AppSection\Department\Models\Department;
 use App\Containers\AppSection\Production\Models\HourlyRecord;
-use App\Containers\AppSection\Production\Models\ProductionLine;
 use App\Containers\AppSection\Shift\Models\Shift;
 use App\Containers\AppSection\Shift\Models\ShiftDetail;
 use App\Ship\Parents\Tasks\Task as ParentTask;
-use App\Ship\Supports\DepartmentScope;
-use Illuminate\Auth\Access\AuthorizationException;
 
 final class GetDeptDetailTask extends ParentTask
 {
+    public function __construct(
+        private readonly AuthorizeDeptViewTask $authorizeDeptViewTask,
+    ) {
+    }
+
     /**
      * Get hourly records with issues for a specific line+dept.
      * Supports historical queries via optional date + shift_number.
@@ -27,17 +28,8 @@ final class GetDeptDetailTask extends ParentTask
         // Eager-load details so computeEndAt() can compare per-department end times
         $shift->load('details');
 
-        $line = ProductionLine::query()->where('code', $lineCode)->firstOrFail();
-
-        $dept = Department::query()
-            ->where('production_line_id', $line->id)
-            ->where('code', $deptCode)
-            ->firstOrFail();
-
-        // Verify department scope
-        if (!DepartmentScope::check(auth()->user(), 'dashboard.view', $dept->id)) {
-            throw new AuthorizationException('You do not have access to this department.');
-        }
+        $dept = $this->authorizeDeptViewTask->run($lineCode, $deptCode);
+        $line = $dept->productionLine;
 
         $isPerMachineDtg = $dept->productivity_type?->isPerMachineDtg() ?? false;
         $isPerMachine = $isPerMachineDtg

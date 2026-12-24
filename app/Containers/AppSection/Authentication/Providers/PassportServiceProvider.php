@@ -2,8 +2,10 @@
 
 namespace App\Containers\AppSection\Authentication\Providers;
 
+use App\Containers\AppSection\Authentication\Supports\ActiveUserRefreshTokenRepository;
 use App\Ship\Parents\Providers\ServiceProvider as ParentServiceProvider;
 use Illuminate\Support\Facades\Date;
+use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Passport;
 
 final class PassportServiceProvider extends ParentServiceProvider
@@ -11,6 +13,8 @@ final class PassportServiceProvider extends ParentServiceProvider
     public function register(): void
     {
         Passport::ignoreRoutes();
+
+        $this->app->bind(RefreshTokenRepository::class, ActiveUserRefreshTokenRepository::class);
     }
 
     public function boot(): void

@@ -2,6 +2,8 @@
 
 namespace App\Containers\AppSection\Authorization\UI\API\Requests;
 
+use App\Containers\AppSection\Authorization\Models\Role;
+use App\Containers\AppSection\Authorization\Supports\AccessLevel;
 use App\Ship\Parents\Requests\Request as ParentRequest;
 
 final class RevokeRolePermissionsRequest extends ParentRequest
@@ -22,6 +24,11 @@ final class RevokeRolePermissionsRequest extends ParentRequest
 
     public function authorize(): bool
     {
-        return $this->user()?->can('roles.edit') ?? false;
+        $actor = $this->authenticatedUser();
+        $role = Role::query()->find($this->role_id);
+
+        // An unknown role is reported later on.
+        return $actor->can('roles.edit')
+            && ($role === null || AccessLevel::canManageRole($actor, $role));
     }
 }

@@ -10,6 +10,29 @@ final class PermissionRegistry
         return self::normalizeList(config('permissions', []));
     }
 
+    /** Is this permission, or one of its parents, limited per department? */
+    public static function isDepartmentScopeable(string $flag): bool
+    {
+        return self::departmentGroup($flag) !== null;
+    }
+
+    /** The highest flag, from this one up through its parents, that is limited per department. */
+    public static function departmentGroup(string $flag): string|null
+    {
+        $permissions = once(static fn (): array => array_column(self::all(), null, 'flag'));
+        $group = null;
+
+        for ($seen = []; isset($permissions[$flag]) && !isset($seen[$flag]); $flag = $permissions[$flag]['parent_flag'] ?? '') {
+            if ($permissions[$flag]['is_department_scopeable']) {
+                $group = $flag;
+            }
+
+            $seen[$flag] = true;
+        }
+
+        return $group;
+    }
+
     public static function groupedByContainer(): array
     {
         $groups = [];

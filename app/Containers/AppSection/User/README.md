@@ -33,6 +33,7 @@ Operational config notes:
 
 - IDs in API responses are transformed/hashed via transformers.
 - Keep route model ID constraints centralized in `_user.v1.private.php`.
+- Only admins create accounts. `users.edit` covers the accounts below the holder's own access level.
 - Update password flow should remain isolated from profile update flow.
 - Route middleware contract is `auth:api` for all endpoints.
 
